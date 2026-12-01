@@ -41,6 +41,9 @@ try {
   const alert=messages().find(m=>m.reply_markup);
   assert.ok(alert.reply_markup.inline_keyboard[0][1].url.includes('?start=check_'));
   assert.ok(messages().some(m=>m.text.startsWith('Повторная проверка')));
+  assert.equal(messages().filter(m=>m.text.startsWith('Чат подключён.')).length,1);
+  assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Лимит покупки 25 GRAM')));
+  assert.ok(messages().every(m=>m.chat_id===9876));
 } finally { watch.proc.kill(); await watch.done; }
 const check=await start(['check',events().find(e=>e.type==='signal').code]).done;
 assert.equal(check.code,0); assert.match(check.output,/0\.6 GRAM/);

@@ -3,7 +3,7 @@ import {readFileSync,appendFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 const dir=process.env.GIFT_DATA_DIR;
-let checkAnswered=false, paired=false;
+let checkAnswered=false, paired=false, commandsSent=false;
 globalThis.fetch=async (url, opts={})=>{
   const u=new URL(url);
   if(u.hostname==='portal-market.com' && opts.method==='GET'){
@@ -26,9 +26,13 @@ globalThis.fetch=async (url, opts={})=>{
         paired=true;
         const code=readFileSync(pairPath,'utf8');
         result=[{update_id:3,message:{chat:{type:'private',id:9876},from:{id:9876},text:'/start '+code}}];
+      } else if(process.argv[2]==='watch' && !commandsSent){
+        commandsSent=true;
+        const command = (update_id,id,text) => ({update_id,message:{chat:{type:'private',id},from:{id},text}});
+        result=[command(4,1111,'/start'),command(5,9876,'/start'),command(6,9876,'/status@demo_fake_bot')];
       } else if(!checkAnswered && process.argv[2]==='watch' && existsSync(join(dir,'events.jsonl'))){
         const event=readFileSync(join(dir,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse).find(e=>e.type==='signal');
-        if(event) {checkAnswered=true;result=[{update_id:4,message:{chat:{type:'private',id:9876},from:{id:9876},text:'/start check_'+event.code}}];}
+        if(event) {checkAnswered=true;result=[{update_id:7,message:{chat:{type:'private',id:9876},from:{id:9876},text:'/start check_'+event.code}}];}
       }
       result??=[];break;
     }

@@ -100,7 +100,15 @@ async function main() {
   const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir) : null;
   let running = true;
   process.once('SIGINT',() => { running=false; });
-  if (bot) void bot.listen(manual,() => running);
+  let lastScan = null;
+  const status = () => {
+    const latest = lastScan
+      ? 'Последняя проверка коллекции ' + lastScan.name + ' была ' + Math.floor((Date.now()-lastScan.at)/1000) + ' с назад.'
+      : 'Ожидаю первую завершённую проверку рынка после запуска.';
+    return 'Сканер Portals запущен.\n' + latest + '\nЛимит покупки ' + raw.maxBuyGram +
+      ' GRAM. Минимальная прибыль ' + raw.minProfitGram + ' GRAM и доходность ' + raw.minReturnPercent + '%.';
+  };
+  if (bot) void bot.listen(manual,() => running,status);
   const skip = s => [...recent.values()].some(e => Date.now()-e.at < 600000 &&
     ((e.signal.giftId === s.giftId && e.signal.ask === s.ask && e.signal.bid === s.bid) ||
      (e.signal.offerId === s.offerId && e.signal.bid === s.bid && units(e.signal.profit) >= units(s.profit))));
@@ -149,6 +157,7 @@ async function main() {
           visits.set(c.id,visit);
           try {
             result = await inspect(api,c,cfg,feeFor(c,cat.fee),visit.scans,skip);
+            lastScan = {name:c.name,at:Date.now()};
             visit.scans++;
           }
           catch (err) {

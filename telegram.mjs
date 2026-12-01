@@ -52,7 +52,7 @@ export async function personalBot(token, dir) {
   if (me.id !== target.bot) throw Error('Токен сменился. Повтори start.cmd telegram.');
   const send = (text, buttons) => tg('sendMessage',{chat_id:target.chat,text,
     link_preview_options:{is_disabled:true}, ...(buttons ? {reply_markup:{inline_keyboard:buttons}} : {})});
-  return {send, username:me.username, async listen(check, running) {
+  return {send, username:me.username, async listen(check, running, status) {
     let offset = 0;
     while (running()) {
       try {
@@ -61,7 +61,16 @@ export async function personalBot(token, dir) {
           offset = u.update_id+1;
           const m = u.message;
           if (m?.chat.type !== 'private' || m.chat.id !== target.chat || m.from?.id !== target.chat) continue;
-          const match = /^\/start check_([0-9a-f]{12})$/.exec(m.text || '');
+          const text = (m.text || '').trim();
+          const command = /^\/(start|status)(?:@(\w+))?$/i.exec(text);
+          if (command && (!command[2] || command[2].toLowerCase() === me.username.toLowerCase())) {
+            const welcome = command[1].toLowerCase() === 'start'
+              ? 'Чат подключён. Сюда придут сигналы. Команда /status покажет последнюю проверку.\n\n' : '';
+            await send(welcome + status());
+            console.log('Telegram · ответ на /' + command[1].toLowerCase() + ' доставлен.');
+            continue;
+          }
+          const match = /^\/start check_([0-9a-f]{12})$/.exec(text);
           if (match) {
             let result;
             try { result = await check(match[1]); }
