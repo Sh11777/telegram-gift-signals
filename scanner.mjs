@@ -133,17 +133,24 @@ async function main() {
   console.log(demo ? 'ДЕМО · учебные цены, без сети и записи в журнал.' :
     'Portals · только чтение · ' + (bot ? 'терминал и личный Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
   let round = 0;
+  const visits = new Map();
   try {
     do {
       try {
         await refreshCatalog();
-        const chosen = collectionsForScan(cat.data,cfg);
+        const chosen = collectionsForScan(cat.data,cfg,visits);
         if (!chosen.length) throw Error('Portals не вернул доступных коллекций с заявками.');
         for (const c of chosen) {
           if (!running) break;
           if (mode === 'watch') await followUp();
           let result;
-          try { result = await inspect(api,c,cfg,feeFor(c,cat.fee),round,skip); }
+          const visit = visits.get(c.id) ?? {scans:0};
+          visit.round = round;
+          visits.set(c.id,visit);
+          try {
+            result = await inspect(api,c,cfg,feeFor(c,cat.fee),visit.scans,skip);
+            visit.scans++;
+          }
           catch (err) {
             if (mode !== 'watch' || err.fatal) throw err;
             console.error(c.name + ' · данные не проверены: ' + err.message);

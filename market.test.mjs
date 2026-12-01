@@ -16,6 +16,28 @@ const now = Date.now();
 const eligible = rows => activeOffers([{offers:rows}],c.id,now,20);
 const quote = (g, overrides = {}) => evaluate(g,eligible(original),fee,{...sampleCfg,...overrides},now);
 
+test('Обход всего каталога при нулевых объёмах, обновлениях и ручном выборе', () => {
+  const rows = Array.from({length:7}, (_,i) => ({
+    id:'00000000-0000-4000-8000-' + String(i).padStart(12,'0'),
+    name:'Gift ' + i,
+    day_volume:0
+  }));
+  const visits = new Map();
+  const batch = (list, round) => {
+    const picked = collectionsForScan({collections:list}, {...sampleCfg,autoCollectionCount:3}, visits);
+    for (const row of picked) visits.set(row.id,{round});
+    return picked.map(row => row.name);
+  };
+  assert.deepEqual(batch(rows,0),['Gift 0','Gift 1','Gift 2']);
+  assert.deepEqual(batch([...rows].reverse(),1),['Gift 6','Gift 5','Gift 4']);
+  assert.deepEqual(batch(rows,2),['Gift 3','Gift 0','Gift 1']);
+  assert.equal(visits.size,7);
+  const updated = rows.map(row => ({...row,day_volume:row.name==='Gift 5' ? 100 : 0}));
+  assert.deepEqual(batch(updated,3),['Gift 2','Gift 5','Gift 4']);
+  const pinned = collectionsForScan({collections:updated},{...sampleCfg,collections:['Gift 0','Gift 4']},visits);
+  assert.deepEqual(pinned.map(row=>row.name),['Gift 0','Gift 4']);
+});
+
 test('Точный чистый результат, комиссия и запасная заявка', () => {
   const q = quote(gift);
   assert.equal(q.profit,'0.6');

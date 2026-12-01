@@ -34,10 +34,14 @@ export function baseFee(config) {
 export function netAfterFee(bid, fee) {
   return bid - (bid * fee + UNIT - 1n) / UNIT;
 }
-export function collectionsForScan(data, cfg) {
+export function collectionsForScan(data, cfg, visits = new Map()) {
   if (!Array.isArray(data.collections)) throw Error('Portals: неизвестный формат списка коллекций.');
   const eligible = data.collections.filter(c => uuid(c.id) && c.name);
-  if (!cfg.collections.length) return eligible.sort((a,b) => Number(b.day_volume || 0) - Number(a.day_volume || 0)).slice(0,cfg.autoCollectionCount);
+  if (!cfg.collections.length) {
+    const lastRound = id => visits.get(id)?.round ?? -1;
+    return eligible.sort((a,b) => lastRound(a.id) - lastRound(b.id) ||
+      Number(b.day_volume || 0) - Number(a.day_volume || 0)).slice(0,cfg.autoCollectionCount);
+  }
   const chosen = cfg.collections.map(name => {
     const key = name.trim().toLowerCase();
     const c = eligible.find(c => [c.id, c.name, c.short_name].some(v => v?.toLowerCase() === key));
