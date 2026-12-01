@@ -1,0 +1,107 @@
+// Prices are stored as integer billionths of a GRAM. Never round a fee down.
+const UNIT = 1_000_000_000n;
+export const uuid = value => typeof value === 'string' &&
+  /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
+const fields = {models: 'model', backdrops: 'backdrop', symbols: 'symbol'};
+export function units(value) {
+  const s = String(value);
+  if (!/^\d+(?:\.\d{1,9})?$/.test(s)) throw Error('Некорректная десятичная сумма: ' + s.slice(0, 40));
+  const [whole, fraction = ''] = s.split('.');
+  return BigInt(whole) * UNIT + BigInt(fraction.padEnd(9, '0'));
+}
+export function display(amount) {
+  if (amount < 0n) return '-' + display(-amount);
+  const frac = (amount % UNIT).toString().padStart(9, '0').replace(/0+$/, '');
+  return String(amount / UNIT) + (frac ? '.' + frac : '');
+}
+export function settings(raw) {
+  const limits = {autoCollectionCount: [1, 25], minOfferSeconds: [0, 3600],
+    scopeSearchesPerCollection: [1, 100], lotsPerSearch: [1, 100],
+    pauseBetweenCyclesSeconds: [1, 3600], paperCheckSeconds: [1, 86400]};
+  for (const [k, [lo, hi]] of Object.entries(limits)) {
+    if (!Number.isInteger(raw[k]) || raw[k] < lo || raw[k] > hi) throw Error('Проверь настройку ' + k);
+  }
+  if (!Array.isArray(raw.collections) || !raw.collections.every(n => typeof n === 'string' && n.trim()))
+    throw Error('collections должен содержать список названий.');
+  return {...raw, cap: units(raw.maxBuyGram), min: units(raw.minProfitGram),
+    roi: units(raw.minReturnPercent), extra: units(raw.extraCostGram)};
+}
+export function baseFee(config) {
+  const fee = units(config.commission);
+  if (fee >= UNIT) throw Error('Portals вернул неизвестный формат комиссии.');
+  return fee;
+}
+export function netAfterFee(bid, fee) {
+  return bid - (bid * fee + UNIT - 1n) / UNIT;
+}
+export function collectionsForScan(data, cfg) {
+  if (!Array.isArray(data.collections)) throw Error('Portals: неизвестный формат списка коллекций.');
+  const eligible = data.collections.filter(c => uuid(c.id) && c.name);
+  if (!cfg.collections.length) return eligible.sort((a,b) => Number(b.day_volume || 0) - Number(a.day_volume || 0)).slice(0,cfg.autoCollectionCount);
+  const chosen = cfg.collections.map(name => {
+    const key = name.trim().toLowerCase();
+    const c = eligible.find(c => [c.id, c.name, c.short_name].some(v => v?.toLowerCase() === key));
+    if (!c) throw Error('Нет коллекции с офферами: ' + name + '. Проверь название или очисти collections.');
+    return c;
+  });
+  return [...new Map(chosen.map(c => [c.id, c])).values()];
+}
+function allowedScope(scope) {
+  return scope && typeof scope === 'object' && !Array.isArray(scope) &&
+    Object.entries(scope).every(([key, vals]) => Object.hasOwn(fields, key) &&
+      Array.isArray(vals) && vals.every(v => typeof v === 'string' && v.length));
+}
+function overlaps(scope, gift) {
+  return Object.entries(scope).every(([key, vals]) => !vals.length ||
+    gift.attributes.some(a => a.type === fields[key] && vals.includes(a.value)));
+}
+export function activeOffers(payload, collection, now, minSeconds) {
+  const groups = Array.isArray(payload) ? payload : [payload];
+  if (!groups.every(g => g && Array.isArray(g.offers))) throw Error('Portals: неизвестный формат заявок.');
+  const rows = groups.flatMap(g => g.offers).filter(o => o && uuid(o.id) && o.collection_id === collection &&
+    o.status === 'pending' && o.sender_id == null && allowedScope(o.scope) &&
+    Number.isInteger(o.current_nfts) && Number.isInteger(o.max_nfts) && o.current_nfts >= 0 && o.max_nfts > o.current_nfts &&
+    (o.expires_at == null || Date.parse(o.expires_at) > now + minSeconds * 1000));
+  return [...new Map(rows.map(o => [o.id,o])).values()].map(o => ({...o, bid: units(o.amount)}))
+    .filter(o => o.bid > 0n).sort((a,b) => a.bid > b.bid ? -1 : a.bid < b.bid ? 1 : 0);
+}
+export function queriesFor(offers, collection, cfg, fee, round) {
+  const scopes = new Map();
+  for (const offer of offers) {
+    const after = netAfterFee(offer.bid, fee);
+    const maxCost = after - cfg.min - cfg.extra;
+    if (maxCost <= 0n) continue;
+    const key = JSON.stringify(Object.keys(fields).map(k => [...(offer.scope[k] || [])].sort()));
+    if (scopes.has(key)) continue;
+    const query = {collection_id: collection, status: 'listed', is_owned: 'false',
+      sort_by: 'price asc', limit: String(cfg.lotsPerSearch), max_price: display(maxCost < cfg.cap ? maxCost : cfg.cap)};
+    for (const k of Object.keys(fields)) if (offer.scope[k]?.length) query['filter_by_' + k] = offer.scope[k];
+    scopes.set(key, query);
+  }
+  const all = [...scopes.values()];
+  if (all.length <= cfg.scopeSearchesPerCollection) return all;
+  const offset = (round * cfg.scopeSearchesPerCollection) % all.length;
+  return Array.from({length: cfg.scopeSearchesPerCollection}, (_, i) => all[(offset+i) % all.length]);
+}
+export function evaluate(gift, offers, fee, cfg, now, pinnedId) {
+  if (!gift || !uuid(gift.id) || !uuid(gift.collection_id) || gift.status !== 'listed' ||
+      gift.is_owned !== false || !Array.isArray(gift.attributes) || !gift.price ||
+      (gift.unlocks_at != null && !(Date.parse(gift.unlocks_at) <= now))) return null;
+  const ask = units(gift.price);
+  if (ask <= 0n || ask > cfg.cap) return null;
+  const matching = offers.filter(o => o.collection_id === gift.collection_id &&
+    (o.expires_at == null || Date.parse(o.expires_at) > now + cfg.minOfferSeconds * 1000) && overlaps(o.scope, gift));
+  const offer = pinnedId ? matching.find(o => o.id === pinnedId) : matching[0];
+  if (!offer) return null;
+  const proceeds = netAfterFee(offer.bid, fee);
+  const cost = ask + cfg.extra;
+  const profit = proceeds - cost;
+  if (profit <= 0n || profit < cfg.min || profit * 100n * UNIT < cost * cfg.roi) return null;
+  const backup = matching.find(o => o.id !== offer.id);
+  return {giftId: gift.id, collectionId: gift.collection_id, name: gift.name, number: gift.external_collection_number,
+    traits: Object.fromEntries(gift.attributes.map(a => [a.type,a.value])), offerId: offer.id, scope: offer.scope,
+    remaining: offer.max_nfts - offer.current_nfts, expires: offer.expires_at || null,
+    ask: display(ask), bid: display(offer.bid), fee: display(offer.bid-proceeds), extra: display(cfg.extra),
+    profit: display(profit), backupBid: backup ? display(backup.bid) : null,
+    backupProfit: backup ? display(netAfterFee(backup.bid,fee) - cost) : null};
+}

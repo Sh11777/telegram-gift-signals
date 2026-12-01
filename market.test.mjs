@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {activeOffers, baseFee, collectionsForScan, display, evaluate, queriesFor, settings, units} from './market.mjs';
+import {catalog, feeFor, inspect, portals, recheck} from './portals.mjs';
+import {demoApi} from './demo.mjs';
+
+const cfg = settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))));
+const sampleCfg = {...cfg,cap:units('25'),min:units('0.5'),extra:0n,roi:units('2'),minOfferSeconds:20};
+const {data, fee} = await catalog(demoApi);
+const c = data.collections[0];
+const dataPath = 'collection-offers/' + c.id + '/all';
+const original = (await demoApi(dataPath))[0].offers;
+const [gift, otherColor, locked] = (await demoApi('nfts/search')).results;
+const now = Date.now();
+const eligible = rows => activeOffers([{offers:rows}],c.id,now,20);
+const quote = (g, overrides = {}) => evaluate(g,eligible(original),fee,{...sampleCfg,...overrides},now);
+
+test('Точный чистый результат, комиссия и запасная заявка', () => {
+  const q = quote(gift);
+  assert.equal(q.profit,'0.6');
+  assert.equal(q.fee,'0.4');
+  assert.equal(q.backupProfit,'-1.36');
+  assert.equal(quote(gift,{extra:units('0.11')}),null);
+  assert.equal(quote(gift,{roi:units('4')}),null);
+  assert.equal(quote(gift,{cap:units('18.99')}),null);
+  assert.equal(display(units('1.000000001')-units('1')),'0.000000001');
+  assert.equal(feeFor({zero_commission:true},fee),0n);
+  assert.throws(() => baseFee({commission:'2'}));
+});
+test('Исключаются неверные свойства, другие экземпляры, свои лоты и будущие блокировки', () => {
+  for (const g of [otherColor,locked,{...gift,is_owned:true},{...gift,status:'unlisted'},
+    {...gift,unlocks_at:'invalid'},{...gift,collection_id:original[0].id}]) assert.equal(quote(g),null);
+  const withScope = scope => eligible([{...original[0],scope}]);
+  const q = scope => evaluate(gift,withScope(scope),fee,sampleCfg,now);
+  assert.ok(q({models:['Other','Classic'],backdrops:['Black'],symbols:['Star']}));
+  assert.equal(q({models:['Other'],backdrops:['Black']}),null);
+  assert.ok(q({models:[],backdrops:[],symbols:[]}));
+  assert.equal(q({serials:[42]}),null);
+  assert.equal(q(null),null);
+});
+test('Остаток, срок, владелец, срок жизни заявки и отказ при изменении структуры', () => {
+  for (const change of [{sender_id:123},{current_nfts:1},{current_nfts:-1},{status:'canceled'},
+    {expires_at:new Date(now+1000).toISOString()},{expires_at:'invalid'}]) {
+    assert.equal(eligible([{...original[0],...change}]).length,0);
+  }
+  assert.throws(() => activeOffers({opaque:[]},c.id,now,20));
+  assert.throws(() => collectionsForScan(data,{...sampleCfg,collections:['отсутствует']}));
+  assert.equal(queriesFor(eligible(original),c.id,sampleCfg,fee,0)[0].max_price,'19.1');
+});
+test('Повторная проверка отсекает исчезновение заявки и подмену лота', async () => {
+  const result = await inspect(demoApi,c,sampleCfg,fee,0);
+  assert.equal(result.signal.profit,'0.6');
+  const canceled = (path,params) => path === dataPath ? [{offers:original.slice(1)}] : demoApi(path,params);
+  assert.equal(await recheck(canceled,result.signal,sampleCfg,fee),null);
+  const wrongGift = (path,params) => path === 'nfts/search' ? {results:[otherColor]} : demoApi(path,params);
+  assert.equal(await recheck(wrongGift,result.signal,sampleCfg,fee),null);
+  assert.equal((await inspect(demoApi,c,sampleCfg,fee,0,() => true)).signal,null);
+});
+test('Portals получает только GET, отдельный заголовок и правильные фильтры', async () => {
+  let url, options;
+  const api = portals('example-token',async (u,o) => { url=u; options=o; return Response.json({results:[]}); },0);
+  await api('nfts/search',{status:'listed',filter_by_models:['A','B']});
+  assert.equal(url.origin,'https://portal-market.com');
+  assert.equal(url.pathname,'/partners/nfts/search');
+  assert.deepEqual(url.searchParams.getAll('filter_by_models'),['A','B']);
+  assert.equal(options.method,'GET');
+  assert.equal(options.headers.Authorization,'partners example-token');
+  const bad = portals('example-token',async () => Response.json({code:'PARTNER_INVALID_KEY'},{status:401}),0);
+  await assert.rejects(bad('market/config'), e => e.fatal && !e.message.includes('example-token'));
+});

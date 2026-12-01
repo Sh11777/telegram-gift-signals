@@ -1,0 +1,6 @@
+data/
+*.dpapi
+*.dpapi.*
+.env
+.env.*
+node_modules/

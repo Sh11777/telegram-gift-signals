@@ -1,0 +1,83 @@
+import {activeOffers, baseFee, evaluate, queriesFor, units} from './market.mjs';
+export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+export function portals(key, request = fetch, gap = 1100) {
+  if (!key) throw Error('Ключ Portals не настроен. Выполни start.cmd setup.');
+  const headers = {Authorization: 'partners ' + key};
+  let tail = Promise.resolve();
+  let next = 0;
+  async function get(path, params = {}) {
+    const url = new URL('https://portal-market.com/partners/' + path);
+    for (const [k,v] of Object.entries(params)) {
+      for (const item of [].concat(v)) url.searchParams.append(k,item);
+    }
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await sleep(Math.max(0, next - Date.now()));
+      next = Date.now() + gap;
+      let res;
+      try { res = await request(url, {method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(12000)}); }
+      catch { if (attempt < 2) { next += 1000 * (attempt+1); continue; } throw Error('Portals: сеть или тайм-аут.'); }
+      if (res.ok) return res.json();
+      if (res.status === 401 || res.status === 403) {
+        const code = (await res.json().catch(() => ({}))).code;
+        throw Object.assign(Error('Portals: доступ отклонён (' + res.status + (typeof code === 'string' ? ' ' + code : '') +
+          '). Проверь ключ и выбор бесплатного тарифа в Partner API.'), {fatal:true});
+      }
+      if (res.status === 429 || res.status >= 500) {
+        const seconds = Number(res.headers.get('Retry-After') || res.headers.get('X-RateLimit-Reset') || 0);
+        next = Math.max(next, Date.now() + 1000 * Math.max(attempt + 2, Number.isFinite(seconds) ? seconds : 0));
+        if (attempt < 2) continue;
+      }
+      throw Error('Portals HTTP ' + res.status + ' при чтении ' + path);
+    }
+  }
+  return (path, params) => {
+    const job = tail.then(() => get(path, params));
+    tail = job.catch(() => {});
+    return job;
+  };
+}
+async function offersFor(api, collection, cfg) {
+  const raw = await api('collection-offers/' + collection + '/all', {limit:'100'});
+  return activeOffers(raw, collection, Date.now(), cfg.minOfferSeconds);
+}
+async function lots(api, query) {
+  const raw = await api('nfts/search', query);
+  if (!Array.isArray(raw.results)) throw Error('Portals: неизвестный формат выдачи лотов.');
+  return raw.results;
+}
+export async function inspect(api, c, cfg, fee, round, skip = () => false) {
+  const offers = await offersFor(api,c.id,cfg);
+  const found = new Map();
+  const queries = queriesFor(offers,c.id,cfg,fee,round);
+  for (const query of queries) {
+    for (const gift of await lots(api,query)) {
+      const signal = evaluate(gift,offers,fee,cfg,Date.now());
+      if (signal && !skip(signal)) found.set(gift.id,signal);
+    }
+  }
+  const candidates = [...found.values()].sort((a,b) => units(a.profit) > units(b.profit) ? -1 : units(a.profit) < units(b.profit) ? 1 : 0);
+  // One alert per collection per pass: competing gifts can consume the same bid.
+  for (const candidate of candidates.slice(0,3)) {
+    const fresh = await recheck(api,candidate,cfg,fee);
+    if (fresh && !skip(fresh)) return {signal:fresh, offers:offers.length, scopes:queries.length};
+  }
+  return {signal:null, offers:offers.length, scopes:queries.length};
+}
+export async function recheck(api, previous, cfg, fee) {
+  const started = Date.now();
+  const gifts = await lots(api,{ids:previous.giftId, collection_id:previous.collectionId, status:'listed', is_owned:'false', limit:'1'});
+  const gift = gifts.find(g => g.id === previous.giftId && g.collection_id === previous.collectionId);
+  if (!gift) return null;
+  const offers = await offersFor(api,previous.collectionId,cfg);
+  if (Date.now() - started > 12000) throw Error('Проверка двух цен заняла больше 12 секунд. Нужен свежий снимок рынка.');
+  return evaluate(gift,offers,fee,cfg,Date.now(),previous.offerId);
+}
+export function feeFor(collection, marketFee) {
+  return collection.zero_commission === true ? 0n : marketFee;
+}
+export async function catalog(api) {
+  const fee = baseFee(await api('market/config'));
+  const data = await api('collection-offers/collections');
+  if (!Array.isArray(data.collections)) throw Error('Portals: отсутствует список коллекций.');
+  return {data, fee};
+}

@@ -1,0 +1,13 @@
+{
+  "collections": [],
+  "autoCollectionCount": 3,
+  "maxBuyGram": "25",
+  "minProfitGram": "0.50",
+  "minReturnPercent": "2",
+  "extraCostGram": "0",
+  "minOfferSeconds": 20,
+  "scopeSearchesPerCollection": 3,
+  "lotsPerSearch": 20,
+  "pauseBetweenCyclesSeconds": 5,
+  "paperCheckSeconds": 30
+}
