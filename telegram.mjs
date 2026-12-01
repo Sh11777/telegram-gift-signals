@@ -52,7 +52,7 @@ export async function personalBot(token, dir) {
   if (me.id !== target.bot) throw Error('Токен сменился. Повтори start.cmd telegram.');
   const send = (text, buttons) => tg('sendMessage',{chat_id:target.chat,text,
     link_preview_options:{is_disabled:true}, ...(buttons ? {reply_markup:{inline_keyboard:buttons}} : {})});
-  return {send, username:me.username, async listen(check, running, status) {
+  return {send, username:me.username, async listen(check, running, status, liveBid, importPost) {
     let offset = 0;
     while (running()) {
       try {
@@ -62,6 +62,15 @@ export async function personalBot(token, dir) {
           const m = u.message;
           if (m?.chat.type !== 'private' || m.chat.id !== target.chat || m.from?.id !== target.chat) continue;
           const text = (m.text || '').trim();
+          if (m.forward_origin || /^https:\/\/t\.me\/[a-z\d_]+\/\d+\/?$/i.test(text)) {
+            await send(await importPost(m));
+            continue;
+          }
+          const bid=/^\/start bid_([\w-]{44})$/.exec(text);
+          if (bid) {
+            await send(await liveBid(bid[1]));
+            continue;
+          }
           const command = /^\/(start|status)(?:@(\w+))?$/i.exec(text);
           if (command && (!command[2] || command[2].toLowerCase() === me.username.toLowerCase())) {
             const welcome = command[1].toLowerCase() === 'start'

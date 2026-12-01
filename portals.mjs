@@ -36,7 +36,7 @@ export function portals(key, request = fetch, gap = 1100) {
     return job;
   };
 }
-async function offersFor(api, collection, cfg) {
+export async function offersFor(api, collection, cfg) {
   const raw = await api('collection-offers/' + collection + '/all', {limit:'100'});
   return activeOffers(raw, collection, Date.now(), cfg.minOfferSeconds);
 }
@@ -59,9 +59,9 @@ export async function inspect(api, c, cfg, fee, round, skip = () => false) {
   // One alert per collection per pass: competing gifts can consume the same bid.
   for (const candidate of candidates.slice(0,3)) {
     const fresh = await recheck(api,candidate,cfg,fee);
-    if (fresh && !skip(fresh)) return {signal:fresh, offers:offers.length, scopes:queries.length};
+    if (fresh && !skip(fresh)) return {signal:fresh, offers:offers.length, scopes:queries.length, bids:offers};
   }
-  return {signal:null, offers:offers.length, scopes:queries.length};
+  return {signal:null, offers:offers.length, scopes:queries.length, bids:offers};
 }
 export async function recheck(api, previous, cfg, fee) {
   const started = Date.now();
@@ -76,8 +76,10 @@ export function feeFor(collection, marketFee) {
   return collection.zero_commission === true ? 0n : marketFee;
 }
 export async function catalog(api) {
-  const fee = baseFee(await api('market/config'));
+  const config = await api('market/config');
+  const asOf = Date.now();
+  const fee = baseFee(config);
   const data = await api('collection-offers/collections');
   if (!Array.isArray(data.collections)) throw Error('Portals: отсутствует список коллекций.');
-  return {data, fee};
+  return {data, fee, rates:{RUB:config.rub_course,USD:config.usd_course,asOf}};
 }

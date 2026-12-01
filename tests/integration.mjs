@@ -9,7 +9,8 @@ const scratch=dirname(fileURLToPath(import.meta.url));
 const run=mkdtempSync(join(tmpdir(),'gift-signals-test-')),dir=join(run,'data');
 mkdirSync(dir);
 mkdirSync(join(run,'app'));
-for (const name of ['scanner.mjs','market.mjs','portals.mjs','telegram.mjs','demo.mjs','settings.json']) {
+for (const name of ['scanner.mjs','market.mjs','portals.mjs','telegram.mjs','demo.mjs','settings.json',
+  'cross-market.mjs','public-market.mjs','external-sources.mjs','chat-feed.mjs']) {
   copyFileSync(join(dirname(scratch),name),join(run,'app',name));
 }
 const cfg=join(run,'app/settings.json');
@@ -34,16 +35,26 @@ const events=()=>existsSync(join(dir,'events.jsonl'))?readFileSync(join(dir,'eve
 const messages=()=>readFileSync(join(dir,'tg-messages.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
 try {
   const end=Date.now()+45000;
-  while(Date.now()<end && !(events().some(e=>e.type==='paper')&&messages().some(m=>m.text.startsWith('Повторная проверка'))))await wait(250);
+  while(Date.now()<end && !(events().some(e=>e.type==='paper') && events().some(e=>e.type==='lead') &&
+    messages().some(m=>m.text.startsWith('Повторная проверка'))))await wait(250);
   assert.equal(events().filter(e=>e.type==='signal').length,1);
   assert.ok(events().some(e=>e.type==='paper'&&e.status==='same'));
   assert.ok(events().some(e=>e.type==='sent'));
   const alert=messages().find(m=>m.reply_markup);
+  assert.match(alert.text,/покупка 1\s900,00 ₽ · продажа 2\s000,00 ₽/);
+  assert.match(alert.text,/Расчётная чистая прибыль · 60,00 ₽/);
   assert.ok(alert.reply_markup.inline_keyboard[0][1].url.includes('?start=check_'));
   assert.ok(messages().some(m=>m.text.startsWith('Повторная проверка')));
   assert.equal(messages().filter(m=>m.text.startsWith('Чат подключён.')).length,1);
-  assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Лимит покупки 25 GRAM')));
+  assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Любой плюс после комиссии')));
   assert.ok(messages().every(m=>m.chat_id===9876));
+  const lead=messages().find(m=>m.text.startsWith('Предварительная связка'));
+  assert.ok(lead.text.includes('Остаток до непроверенных расходов: 7.6 GRAM'));
+  assert.match(lead.text,/покупка 1\s200,00 ₽ · продажа 2\s000,00 ₽/);
+  assert.match(lead.text,/Остаток до непроверенных расходов · 760,00 ₽/);
+  assert.match(lead.text,/Курс Portals на \d{2}:\d{2} МСК · 1 GRAM ≈ 100 ₽/);
+  assert.equal(lead.reply_markup.inline_keyboard[0][0].url,'https://t.me/bubbl/app?startapp=gift-11');
+  assert.match(lead.reply_markup.inline_keyboard[0][1].url,/^https:\/\/t\.me\/demo_fake_bot\?start=bid_[\w-]{44}$/);
 } finally { watch.proc.kill(); await watch.done; }
 const check=await start(['check',events().find(e=>e.type==='signal').code]).done;
 assert.equal(check.code,0); assert.match(check.output,/0\.6 GRAM/);

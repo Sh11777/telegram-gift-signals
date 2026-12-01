@@ -11,7 +11,7 @@ const gifts = [
 const order = {collection_id:c.id,status:'pending',scope:{backdrops:['Black']},current_nfts:0,max_nfts:1,expires_at:null};
 const offers = [{...order,id:ids[4],amount:'20'}, {...order,id:ids[5],amount:'18'}];
 export async function demoApi(path, params = {}) {
-  if (path === 'market/config') return {commission:'0.02'};
+  if (path === 'market/config') return {commission:'0.02',rub_course:'100',usd_course:'1.25'};
   if (path === 'collection-offers/collections') return {collections:[structuredClone(c)]};
   if (path === 'collection-offers/' + c.id + '/all') return [{offers:structuredClone(offers)}];
   if (path === 'nfts/search') {

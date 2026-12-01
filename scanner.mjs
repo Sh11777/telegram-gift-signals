@@ -3,8 +3,11 @@ import {readFileSync, existsSync, mkdirSync, appendFileSync, createReadStream} f
 import {createInterface} from 'node:readline';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {collectionsForScan, settings, units} from './market.mjs';
-import {catalog, portals, feeFor, inspect, recheck, sleep} from './portals.mjs';
+import {collectionsForScan, settings, units, rubleSummary} from './market.mjs';
+import {catalog, portals, feeFor, inspect, recheck, sleep, offersFor} from './portals.mjs';
+import {crossForCollection,decodeBid,leadMessage,collectionKey} from './cross-market.mjs';
+import {externalSources} from './external-sources.mjs';
+import {parseForwardedQuote,readChatPost} from './chat-feed.mjs';
 import {demoApi} from './demo.mjs';
 import {pair, personalBot} from './telegram.mjs';
 
@@ -12,11 +15,12 @@ const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
 const log = join(dir,'events.jsonl');
 const signalId = s => createHash('sha256').update([s.giftId,s.offerId,s.ask,s.bid].join('/')).digest('hex').slice(0,12);
-const signalText = s => [
+const signalText = (s,rates) => [
   (s.name || 'Подарок') + ' #' + s.number + ' · Portals',
   'Модель / фон / символ: ' + ['model','backdrop','symbol'].map(k => s.traits[k] || '—').join(' / '),
   'Купить: ' + s.ask + ' GRAM · заявка покупателя: ' + s.bid + ' GRAM',
   'Комиссия: ' + s.fee + ' · прочие расходы: ' + s.extra + ' · расчётный плюс: ' + s.profit + ' GRAM',
+  rubleSummary({price:s.ask,currency:'GRAM'},{price:s.bid,currency:'GRAM'},s.profit,'GRAM',rates),
   'В заявке осталось: ' + s.remaining + ' шт. · срок: ' + (s.expires || 'бессрочно'),
   s.backupBid ? 'Следующая подходящая заявка: ' + s.backupBid + ' GRAM (результат ' + s.backupProfit + ').' : 'Другую подходящую заявку не нашли.',
   'ID заявки: ' + s.offerId
@@ -38,9 +42,10 @@ async function* history() {
   }
 }
 async function report() {
-  let hits = 0, checks = 0, same = 0, changed = 0, gone = 0, delayed = 0;
+  let hits = 0, leads = 0, checks = 0, same = 0, changed = 0, gone = 0, delayed = 0;
   for await (const e of history()) {
     if (e.type === 'signal') hits++;
+    if (e.type === 'lead') leads++;
     if (e.type === 'missed') delayed++;
     if (e.type !== 'paper') continue;
     checks++;
@@ -49,6 +54,7 @@ async function report() {
     else gone++;
   }
   console.log('Сигналов: ' + hits + '. Повторных наблюдений: ' + checks + '.');
+  console.log('Предварительных внешних связок: '+leads+'.');
   console.log('Те же цены: ' + same + '. Цена изменилась, пороги ещё проходят: ' + changed + '. Связка исчезла или перестала проходить пороги: ' + gone + '.');
   console.log('Пропущено окно наблюдения: ' + delayed + '. Фактические секунды между чтениями записаны в журнале. Это наблюдения без сделок.');
 }
@@ -64,15 +70,18 @@ async function main() {
   const demo = mode === 'demo';
   // The example stays reproducible after the operator customises the real filters.
   const raw = JSON.parse(readFileSync(join(root,'settings.json'),'utf8').replace(/^\uFEFF/,''));
-  const cfg = settings(demo ? {...raw, collections:[], maxBuyGram:'25', minProfitGram:'0.50',minReturnPercent:'2',extraCostGram:'0'} : raw);
+  const cfg = settings(demo ? {...raw, collections:[], maxBuyGram:null, minProfitGram:'0',minReturnPercent:'0',extraCostGram:'0'} : raw);
   const api = demo ? demoApi : portals(process.env.GIFT_PORTALS_KEY);
-  const recent = new Map(), pending = new Map(), outbox = new Map();
+  const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
+  const external = externalSources();
   if (!demo) {
     for await (const e of history()) {
       if (Date.now()-e.at > 86400000) continue;
       if (e.type === 'signal') { recent.set(e.code,e); pending.set(e.code,e); if (e.notify) outbox.set(e.code,e); }
       if (e.type === 'paper' || e.type === 'missed') pending.delete(e.code);
       if (e.type === 'sent') outbox.delete(e.code);
+      if (e.type === 'lead') leadTimes.set(e.code,e.at);
+      if (e.type === 'source-post' && e.quote) external.add(e.quote);
     }
   }
   let cat, refreshed = 0;
@@ -93,7 +102,7 @@ async function main() {
     if (!e || Date.now()-e.at > 86400000) return 'Такого сигнала нет в журнале за последние сутки.';
     const fresh = await freshFor(e);
     if (!fresh) return 'Связка ' + id + ' больше не подтверждается. Лот или заявка исчезли, либо условия изменились.';
-    return 'Повторная проверка ' + new Date().toLocaleTimeString('ru-RU') + '\n' + signalText(fresh) +
+    return 'Повторная проверка ' + new Date().toLocaleTimeString('ru-RU') + '\n' + signalText(fresh,cat.rates) +
       '\nЛот: ' + giftLink(fresh) + '\nПродажа вручную: ' + marketLink + ' → Мои подарки → Quick Sale. Сверь цену.';
   }
   if (mode === 'check') { console.log(await manual(code)); return; }
@@ -105,10 +114,48 @@ async function main() {
     const latest = lastScan
       ? 'Последняя проверка коллекции ' + lastScan.name + ' была ' + Math.floor((Date.now()-lastScan.at)/1000) + ' с назад.'
       : 'Ожидаю первую завершённую проверку рынка после запуска.';
-    return 'Сканер Portals запущен.\n' + latest + '\nЛимит покупки ' + raw.maxBuyGram +
-      ' GRAM. Минимальная прибыль ' + raw.minProfitGram + ' GRAM и доходность ' + raw.minReturnPercent + '%.';
+    const cap = cfg.cap === null ? 'Любая цена покупки.' : 'Лимит покупки '+raw.maxBuyGram+' GRAM.';
+    const threshold = cfg.min===0n && cfg.roi===0n ? 'Любой плюс после комиссии.' :
+      'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
+    return 'Сканер Portals запущен.\n'+latest+'\n'+cap+' '+threshold+'\n'+external.status();
   };
-  if (bot) void bot.listen(manual,() => running,status);
+  async function liveBid(payload) {
+    const ids=decodeBid(payload);
+    if (!ids) return 'Некорректная ссылка на заявку.';
+    await refreshCatalog();
+    const c=cat.data.collections.find(c=>c.id===ids[0]);
+    if (!c) return 'Коллекция недоступна на Portals.';
+    const bid=(await offersFor(api,c.id,cfg)).find(b=>b.id===ids[1]);
+    if (!bid) return 'Заявка отсутствует среди доступных заявок Portals. Перед покупкой нужен другой покупатель.';
+    const terms=Object.entries(bid.scope).filter(([,v])=>v.length).map(([k,v])=>k+' = '+v.join(' / ')).join(', ');
+    return 'Заявка Portals · '+c.name+' · '+bid.amount+' GRAM за подарок.\n'+(terms||'Любые свойства коллекции.')+
+      '\nОсталось '+(bid.max_nfts-bid.current_nfts)+' шт.\nID '+bid.id+'\nПродажа в Portals → Мои подарки → Quick Sale.';
+  }
+  async function importPost(message) {
+    const text=(message.text||'').trim();
+    const quote=message.forward_origin ? parseForwardedQuote(message) : await readChatPost(text);
+    if (!quote) return 'Для сопоставления нужны публичный пост, цена, подарок и ясное направление покупки или продажи.';
+    external.add(quote);
+    record('source-post',{quote});
+    return 'Добавил объявление в поиск: '+quote.collection+' · '+quote.price+' '+quote.currency+'.';
+  }
+  if (bot) void bot.listen(manual,() => running,status,liveBid,importPost);
+  async function reportLeads(c,result,visit) {
+    const quotes=await external.forCollection(c.name);
+    const pairs=await crossForCollection({api:c.id?api:null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates:cat.rates,
+      botName:bot?.username,round:visit});
+    for (const match of pairs) {
+      const {ask,bid}=match;
+      const code=createHash('sha256').update([ask.url,bid.id||bid.url,ask.price,bid.price,match.currency].join('|')).digest('hex').slice(0,20);
+      if (Date.now()-(leadTimes.get(code)||0)<600000) continue;
+      const text=leadMessage(match,cat.rates);
+      if (bot) await bot.send(text,[[{text:'Предложение продавца',url:ask.url},{text:'Заявка покупателя',url:bid.url}]]);
+      leadTimes.set(code,Date.now());
+      record('lead',{code,text,askUrl:ask.url,bidUrl:bid.url,currency:match.currency,room:match.room});
+      console.log(text);
+    }
+    for (const [code,at] of leadTimes) if (Date.now()-at>86400000) leadTimes.delete(code);
+  }
   const skip = s => [...recent.values()].some(e => Date.now()-e.at < 600000 &&
     ((e.signal.giftId === s.giftId && e.signal.ask === s.ask && e.signal.bid === s.bid) ||
      (e.signal.offerId === s.offerId && e.signal.bid === s.bid && units(e.signal.profit) >= units(s.profit))));
@@ -130,7 +177,7 @@ async function main() {
       if (!bot || Date.now()-e.at > 60000) { outbox.delete(id); continue; }
       const checkLink = 'https://t.me/' + bot.username + '?start=check_' + id;
       try {
-        await bot.send(signalText(e.signal) + '\nСнимок: ' + new Date(e.at).toISOString(),[
+        await bot.send(signalText(e.signal,e.rates ?? cat.rates) + '\nСнимок: ' + new Date(e.at).toISOString(),[
           [{text:'Открыть лот',url:giftLink(e.signal)},{text:'Проверить заявку',url:checkLink}],
           [{text:'Открыть Portals для продажи',url:marketLink}]]);
         record('sent',{code:id}); outbox.delete(id);
@@ -146,11 +193,23 @@ async function main() {
     do {
       try {
         await refreshCatalog();
-        const chosen = collectionsForScan(cat.data,cfg,visits);
+        if (!demo) await external.refresh(new Set(cat.data.collections.map(c=>collectionKey(c.name))));
+        let chosen = collectionsForScan(cat.data,cfg,visits);
+        if (!demo && !cfg.collections.length && external.pendingNames.size) {
+          const byName=new Map(cat.data.collections.map(c=>[collectionKey(c.name),c]));
+          const urgent=[...external.pendingNames].map(([key,name])=>byName.get(key) || {name});
+          chosen=[...new Map([...urgent,...chosen].map(c=>[collectionKey(c.name),c])).values()].slice(0,cfg.autoCollectionCount);
+        }
         if (!chosen.length) throw Error('Portals не вернул доступных коллекций с заявками.');
         for (const c of chosen) {
           if (!running) break;
+          external.pendingNames.delete(collectionKey(c.name));
           if (mode === 'watch') await followUp();
+          if (!c.id) {
+            try { await reportLeads(c,{bids:[]},0); }
+            catch (err) { console.error(c.name+' · ошибка поиска внешних предложений: '+err.message); }
+            continue;
+          }
           let result;
           const visit = visits.get(c.id) ?? {scans:0};
           visit.round = round;
@@ -168,15 +227,21 @@ async function main() {
           console.log(new Date().toLocaleTimeString('ru-RU') + ' · ' + c.name + ': заявок ' + result.offers +
             ', поисков по условиям ' + result.scopes + ', новых сигналов ' + Number(!!result.signal));
           const s = result.signal;
-          if (!s) continue;
-          console.log(signalText(s));
-          if (demo) continue;
-          const code = signalId(s);
-          const e = record('signal',{code,signal:s,delay:cfg.paperCheckSeconds,notify:!!bot});
-          recent.set(code,e); pending.set(code,e);
-          console.log('Лот: ' + giftLink(s) + '\nПродажа: ' + marketLink + ' → Мои подарки → Quick Sale. Проверка: .\\start.cmd check ' + code);
-          if (bot) outbox.set(code,e);
-          if (mode === 'watch') await followUp();
+          if (s) {
+            console.log(signalText(s,cat.rates));
+            if (!demo) {
+              const code = signalId(s);
+              const e = record('signal',{code,signal:s,rates:cat.rates,delay:cfg.paperCheckSeconds,notify:!!bot});
+              recent.set(code,e); pending.set(code,e);
+              console.log('Лот: ' + giftLink(s) + '\nПродажа: ' + marketLink + ' → Мои подарки → Quick Sale. Проверка: .\\start.cmd check ' + code);
+              if (bot) outbox.set(code,e);
+              if (mode === 'watch') await followUp();
+            }
+          }
+          if (!demo) {
+            try { await reportLeads(c,result,visit.scans-1); }
+            catch (err) { console.error(c.name+' · внешние предложения не проверены: '+err.message); }
+          }
         }
         round++;
       } catch (e) {

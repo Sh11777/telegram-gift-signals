@@ -14,6 +14,37 @@ export function display(amount) {
   const frac = (amount % UNIT).toString().padStart(9, '0').replace(/0+$/, '');
   return String(amount / UNIT) + (frac ? '.' + frac : '');
 }
+export function ratePerGram(currency,rates = {}) {
+  if (currency === 'GRAM' || currency === 'TON') return UNIT;
+  const value = rates[currency];
+  return /^\d+(?:\.\d{1,9})?$/.test(String(value)) ? units(value) : 0n;
+}
+
+const rubleGroups = new Intl.NumberFormat('ru-RU',{useGrouping:true});
+function rubleAmount(amount,currency,rates) {
+  const value = units(amount);
+  const rub = currency === 'RUB' ? UNIT : ratePerGram('RUB',rates);
+  const source = currency === 'RUB' ? UNIT : ratePerGram(currency,rates);
+  if (!rub || !source) return 'нет курса '+currency+' → ₽';
+  const numerator = value * rub * 100n;
+  const denominator = UNIT * source;
+  if (numerator > 0n && numerator < denominator) return '< 0,01 ₽';
+  const cents = (numerator + denominator / 2n) / denominator;
+  return rubleGroups.format(cents / 100n)+','+String(cents % 100n).padStart(2,'0')+' ₽';
+}
+
+export function rubleSummary(ask,bid,result,currency,rates = {},preliminary = false) {
+  const lines = [
+    'В рублях · покупка '+rubleAmount(ask.price,ask.currency,rates)+' · продажа '+rubleAmount(bid.price,bid.currency,rates),
+    (preliminary ? 'Остаток до непроверенных расходов' : 'Расчётная чистая прибыль')+' · '+rubleAmount(result,currency,rates),
+  ];
+  const rate = ratePerGram('RUB',rates);
+  if (rate && [ask.currency,bid.currency,currency].some(c=>c!=='RUB' && ratePerGram(c,rates)>0n)) {
+    const time = rates.asOf ? new Date(rates.asOf).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'})+' МСК' : '';
+    lines.push('Курс Portals'+(time?' на '+time:'')+' · 1 GRAM ≈ '+display(rate).replace('.',',')+' ₽');
+  }
+  return lines.join('\n');
+}
 export function settings(raw) {
   const limits = {autoCollectionCount: [1, 25], minOfferSeconds: [0, 3600],
     scopeSearchesPerCollection: [1, 100], lotsPerSearch: [1, 100],
@@ -23,7 +54,7 @@ export function settings(raw) {
   }
   if (!Array.isArray(raw.collections) || !raw.collections.every(n => typeof n === 'string' && n.trim()))
     throw Error('collections должен содержать список названий.');
-  return {...raw, cap: units(raw.maxBuyGram), min: units(raw.minProfitGram),
+  return {...raw, cap: raw.maxBuyGram == null ? null : units(raw.maxBuyGram), min: units(raw.minProfitGram),
     roi: units(raw.minReturnPercent), extra: units(raw.extraCostGram)};
 }
 export function baseFee(config) {
@@ -78,7 +109,7 @@ export function queriesFor(offers, collection, cfg, fee, round) {
     const key = JSON.stringify(Object.keys(fields).map(k => [...(offer.scope[k] || [])].sort()));
     if (scopes.has(key)) continue;
     const query = {collection_id: collection, status: 'listed', is_owned: 'false',
-      sort_by: 'price asc', limit: String(cfg.lotsPerSearch), max_price: display(maxCost < cfg.cap ? maxCost : cfg.cap)};
+      sort_by: 'price asc', limit: String(cfg.lotsPerSearch), max_price: display(cfg.cap !== null && cfg.cap < maxCost ? cfg.cap : maxCost)};
     for (const k of Object.keys(fields)) if (offer.scope[k]?.length) query['filter_by_' + k] = offer.scope[k];
     scopes.set(key, query);
   }
@@ -92,7 +123,7 @@ export function evaluate(gift, offers, fee, cfg, now, pinnedId) {
       gift.is_owned !== false || !Array.isArray(gift.attributes) || !gift.price ||
       (gift.unlocks_at != null && !(Date.parse(gift.unlocks_at) <= now))) return null;
   const ask = units(gift.price);
-  if (ask <= 0n || ask > cfg.cap) return null;
+  if (ask <= 0n || (cfg.cap !== null && ask > cfg.cap)) return null;
   const matching = offers.filter(o => o.collection_id === gift.collection_id &&
     (o.expires_at == null || Date.parse(o.expires_at) > now + cfg.minOfferSeconds * 1000) && overlaps(o.scope, gift));
   const offer = pinnedId ? matching.find(o => o.id === pinnedId) : matching[0];

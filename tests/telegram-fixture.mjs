@@ -8,8 +8,18 @@ globalThis.fetch=async (url, opts={})=>{
   const u=new URL(url);
   if(u.hostname==='portal-market.com' && opts.method==='GET'){
     const res=await demoApi(u.pathname.replace('/partners/',''),Object.fromEntries(u.searchParams));
+    if(res.collections) res.collections[0].name='Test Gift';
     return Response.json(res);
   }
+  if(u.hostname==='bubble.gifts'){
+    const time=new Date().toISOString().slice(0,16).replace('T',' ');
+    return new Response('<h1>Test Gift: price and floor today</h1><h2 id="cheapest">Cheapest listings</h2>'+
+      '<tr><td data-l="Number">#21</td><td data-l="Backdrop">Black</td><td data-l="Price, GRAM">12</td>'+
+      '<td data-l="Marketplace">MRKT</td><td data-l=""><a href="https://t.me/bubbl/app?startapp=gift-11">Buy</a></td></tr>'+
+      '</main><p>Last update: '+time+' UTC.</p>');
+  }
+  if(u.hostname==='fragment.com') return new Response('<div class="tm-no-found"></div>');
+  if(u.hostname==='t.me') return new Response('<div class="tgme_channel_history"></div>');
   if(u.hostname!=='api.telegram.org') throw Error('External call in test');
   const action=u.pathname.split('/').pop(), body=JSON.parse(opts.body);
   let result;
