@@ -5,7 +5,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {collectionsForScan, settings, units, rubleSummary, shortSignal, quotedPrice, netAfterFee, display} from './market.mjs';
 import {catalog, portals, feeFor, inspect, recheck, sleep, offersFor} from './portals.mjs';
-import {crossForCollection,decodeBid,bidLink,leadMessage,collectionKey} from './cross-market.mjs';
+import {crossForCollection,decodeBid,leadMessage,collectionKey} from './cross-market.mjs';
 import {externalSources} from './external-sources.mjs';
 import {parseForwardedQuote,readChatPost} from './chat-feed.mjs';
 import {demoApi} from './demo.mjs';
@@ -161,7 +161,7 @@ async function main() {
       if (Date.now()-(leadTimes.get(code)?.at||0)<600000) continue;
       const text=leadMessage(match,cat.rates);
       if (bot) await bot.send(shortSignal(ask.collection,ask.number,ask,bid,match.room,match.currency,cat.rates,true),
-        signalButtons(ask.url,bid.url,'https://t.me/'+bot.username+'?start=details_'+code,bid.source==='Portals'?c.id:null));
+        signalButtons(ask.url,{buyerUrl:bid.url,collectionId:bid.source==='Portals'?c.id:null}));
       leadTimes.set(code,{at:Date.now(),text});
       record('lead',{code,text,askUrl:ask.url,bidUrl:bid.url,currency:match.currency,room:match.room});
       console.log(text);
@@ -187,13 +187,12 @@ async function main() {
     }
     for (const [id,e] of outbox) {
       if (!bot || Date.now()-e.at > 60000) { outbox.delete(id); continue; }
-      const checkLink = 'https://t.me/' + bot.username + '?start=check_' + id;
       try {
         const s=e.signal;
         const ask={source:'Portals',currency:'GRAM',price:s.ask};
         const bid={source:'Portals',currency:'GRAM',price:s.bid};
         await bot.send(shortSignal(s.name||'Подарок',s.number,ask,bid,s.profit,'GRAM',e.rates ?? cat.rates),
-          signalButtons(giftLink(s),bidLink(s.collectionId,s.offerId,bot.username),checkLink,s.collectionId));
+          signalButtons(giftLink(s),{collectionId:s.collectionId}));
         record('sent',{code:id}); outbox.delete(id);
       } catch (err) { console.error('Уведомление пока не доставлено. ' + err.message); break; }
     }

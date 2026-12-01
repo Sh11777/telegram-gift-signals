@@ -4,11 +4,10 @@ import {join} from 'node:path';
 import {collectionLink,sleep} from './portals.mjs';
 
 const collectionButton = id => ({text:'Коллекция в Portals',url:collectionLink(id)});
-export function signalButtons(lotUrl,buyerUrl,detailsUrl,collectionId) {
+export function signalButtons(lotUrl,{collectionId,buyerUrl}) {
   const lot={text:'Открыть лот',url:lotUrl};
-  const details={text:'Расчёт и условия',url:detailsUrl};
-  if (!collectionId) return [[lot,{text:'Пост покупателя',url:buyerUrl}],[details]];
-  return [[lot,collectionButton(collectionId)],[{text:'Проверить заявку',url:buyerUrl},details]];
+  const buyer=collectionId ? collectionButton(collectionId) : {text:'Пост покупателя',url:buyerUrl};
+  return [[lot,buyer]];
 }
 
 function telegramApi(token) {

@@ -11,9 +11,10 @@ const cfg=settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta
 const now=Date.now();
 test('Для покупателя из чата кнопка ведёт на исходное объявление',()=>{
   const post='https://t.me/buyer/45';
-  const rows=signalButtons('https://fragment.com/gift/example-1',post,'https://t.me/demo_bot?start=details_ab',null);
-  assert.deepEqual(rows[0][1],{text:'Пост покупателя',url:post});
-  assert.ok(!rows.flat().some(button=>button.url.includes('t.me/portals/')));
+  const lot='https://fragment.com/gift/example-1';
+  assert.deepEqual(signalButtons(lot,{buyerUrl:post}),[[
+    {text:'Открыть лот',url:lot},{text:'Пост покупателя',url:post},
+  ]]);
 });
 const ask={side:'ask',collection:'Gift Box',number:10,traits:{model:'Green'},source:'Telegram @seller',
   url:'https://t.me/seller/1',price:'900',currency:'RUB',seenAt:now};
