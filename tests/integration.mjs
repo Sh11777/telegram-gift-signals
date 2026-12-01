@@ -45,8 +45,10 @@ try {
   assert.match(alert.text,/Продать · Portals · 20 GRAM · 2\s000,00 ₽/);
   assert.match(alert.text,/Прибыль после комиссии · 0,6 GRAM · 60,00 ₽/);
   assert.equal(alert.text.split('\n').length,5);
-  assert.ok(alert.reply_markup.inline_keyboard[0][1].url.includes('?start=bid_'));
-  assert.ok(alert.reply_markup.inline_keyboard[1][0].url.includes('?start=check_'));
+  const collectionUrl='https://t.me/portals/market?startapp=collection-00000000-0000-4000-8000-000000000001';
+  assert.deepEqual(alert.reply_markup.inline_keyboard[0][1],{text:'Коллекция в Portals',url:collectionUrl});
+  assert.ok(alert.reply_markup.inline_keyboard[1][0].url.includes('?start=bid_'));
+  assert.ok(alert.reply_markup.inline_keyboard[1][1].url.includes('?start=check_'));
   assert.ok(messages().some(m=>m.text.startsWith('Повторная проверка')));
   assert.equal(messages().filter(m=>m.text.startsWith('Чат подключён.')).length,1);
   assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Любой плюс после комиссии')));
@@ -60,10 +62,11 @@ try {
   assert.equal(lead.reply_markup.inline_keyboard[0][0].url,'https://t.me/bubbl/app?startapp=gift-11');
   const checked=messages().find(m=>m.text.startsWith('Заявка активна'));
   assert.match(checked.text,/После комиссии Portals · 19,6 GRAM/);
-  assert.equal(checked.reply_markup.inline_keyboard[0][0].url,'https://t.me/portals/market');
-  assert.match(checked.text,/Мои подарки.+Quick Sale/);
+  assert.equal(checked.reply_markup.inline_keyboard[0][0].url,collectionUrl);
+  assert.match(checked.text,/«Офферы» → «По атрибутам»/);
   assert.ok(messages().some(m=>m.text.startsWith('Расчёт на момент сигнала') && m.text.includes('Учтённые расходы')));
-  assert.match(lead.reply_markup.inline_keyboard[0][1].url,/^https:\/\/t\.me\/demo_fake_bot\?start=bid_[\w-]{44}$/);
+  assert.equal(lead.reply_markup.inline_keyboard[0][1].url,collectionUrl);
+  assert.match(lead.reply_markup.inline_keyboard[1][0].url,/^https:\/\/t\.me\/demo_fake_bot\?start=bid_[\w-]{44}$/);
 } finally { watch.proc.kill(); await watch.done; }
 const check=await start(['check',events().find(e=>e.type==='signal').code]).done;
 assert.equal(check.code,0); assert.match(check.output,/0\.6 GRAM/);

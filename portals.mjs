@@ -1,5 +1,6 @@
 import {activeOffers, baseFee, evaluate, queriesFor, units} from './market.mjs';
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+export const collectionLink = id => 'https://t.me/portals/market?startapp=collection-'+id;
 export function portals(key, request = fetch, gap = 1100) {
   if (!key) throw Error('Ключ Portals не настроен. Выполни start.cmd setup.');
   const headers = {Authorization: 'partners ' + key};

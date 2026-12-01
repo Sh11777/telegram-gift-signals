@@ -9,7 +9,7 @@ import {crossForCollection,decodeBid,bidLink,leadMessage,collectionKey} from './
 import {externalSources} from './external-sources.mjs';
 import {parseForwardedQuote,readChatPost} from './chat-feed.mjs';
 import {demoApi} from './demo.mjs';
-import {pair, personalBot} from './telegram.mjs';
+import {pair, personalBot, signalButtons} from './telegram.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -100,13 +100,14 @@ async function main() {
   }
   async function manual(id) {
     const e = recent.get(id);
-    if (!e || Date.now()-e.at > 86400000) return 'Такого сигнала нет в журнале за последние сутки.';
+    if (!e || Date.now()-e.at > 86400000) return {text:'Такого сигнала нет в журнале за последние сутки.'};
     const fresh = await freshFor(e);
-    if (!fresh) return 'Связка ' + id + ' больше не подтверждается. Лот или заявка исчезли, либо условия изменились.';
-    return 'Повторная проверка ' + new Date().toLocaleTimeString('ru-RU') + '\n' + signalText(fresh,cat.rates) +
-      '\nЛот: ' + giftLink(fresh) + '\n' + quickSalePath;
+    const collectionId=e.signal.collectionId;
+    if (!fresh) return {collectionId,text:'Связка ' + id + ' больше не подтверждается. Лот или заявка исчезли, либо условия изменились.'};
+    return {collectionId,text:'Повторная проверка ' + new Date().toLocaleTimeString('ru-RU') + '\n' + signalText(fresh,cat.rates) +
+      '\nЛот: ' + giftLink(fresh) + '\n' + quickSalePath};
   }
-  if (mode === 'check') { console.log(await manual(code)); return; }
+  if (mode === 'check') { console.log((await manual(code)).text); return; }
   const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir) : null;
   let running = true;
   process.once('SIGINT',() => { running=false; });
@@ -122,18 +123,19 @@ async function main() {
   };
   async function liveBid(payload) {
     const ids=decodeBid(payload);
-    if (!ids) return 'Некорректная ссылка на заявку.';
+    if (!ids) return {text:'Некорректная ссылка на заявку.'};
     await refreshCatalog();
     const c=cat.data.collections.find(c=>c.id===ids[0]);
-    if (!c) return 'Коллекция недоступна на Portals.';
+    if (!c) return {text:'Коллекция недоступна на Portals.'};
     const bid=(await offersFor(api,c.id,cfg)).find(b=>b.id===ids[1]);
-    if (!bid) return 'Заявка отсутствует среди доступных заявок Portals. Перед покупкой нужен другой покупатель.';
+    if (!bid) return {collectionId:c.id,text:'Этой заявки больше нет среди доступных. Другие цены смотри в коллекции по кнопке «Офферы».'};
     const labels={models:'Модель',backdrops:'Фон',symbols:'Символ'};
     const terms=Object.entries(bid.scope).filter(([,v])=>v.length).map(([k,v])=>labels[k]+' · '+v.join(' / ')).join('\n');
     const payout=display(netAfterFee(bid.bid,feeFor(c,cat.fee)));
-    return 'Заявка активна · '+c.name+'\nЦена за подарок · '+quotedPrice(bid.amount,'GRAM',cat.rates)+
+    const tab=terms?'По атрибутам':'По коллекции';
+    return {collectionId:c.id,text:'Заявка активна · '+c.name+'\nЦена за подарок · '+quotedPrice(bid.amount,'GRAM',cat.rates)+
       '\nПосле комиссии Portals · '+quotedPrice(payout,'GRAM',cat.rates)+'\nОсталось купить · '+(bid.max_nfts-bid.current_nfts)+' шт.\n'+
-      (terms||'Подойдёт любой подарок коллекции.')+'\n\n'+quickSalePath;
+      (terms||'Подойдёт любой подарок коллекции.')+'\n\nВ коллекции нажми «Офферы» → «'+tab+'». Сверь цену за подарок.'};
   }
   async function importPost(message) {
     const text=(message.text||'').trim();
@@ -158,9 +160,8 @@ async function main() {
       const code=createHash('sha256').update([ask.url,bid.id||bid.url,ask.price,bid.price,match.currency].join('|')).digest('hex').slice(0,20);
       if (Date.now()-(leadTimes.get(code)?.at||0)<600000) continue;
       const text=leadMessage(match,cat.rates);
-      if (bot) await bot.send(shortSignal(ask.collection,ask.number,ask,bid,match.room,match.currency,cat.rates,true),[
-        [{text:'Открыть лот',url:ask.url},{text:bid.source==='Portals'?'Проверить заявку':'Пост покупателя',url:bid.url}],
-        [{text:'Расчёт и условия',url:'https://t.me/'+bot.username+'?start=details_'+code}]]);
+      if (bot) await bot.send(shortSignal(ask.collection,ask.number,ask,bid,match.room,match.currency,cat.rates,true),
+        signalButtons(ask.url,bid.url,'https://t.me/'+bot.username+'?start=details_'+code,bid.source==='Portals'?c.id:null));
       leadTimes.set(code,{at:Date.now(),text});
       record('lead',{code,text,askUrl:ask.url,bidUrl:bid.url,currency:match.currency,room:match.room});
       console.log(text);
@@ -191,9 +192,8 @@ async function main() {
         const s=e.signal;
         const ask={source:'Portals',currency:'GRAM',price:s.ask};
         const bid={source:'Portals',currency:'GRAM',price:s.bid};
-        await bot.send(shortSignal(s.name||'Подарок',s.number,ask,bid,s.profit,'GRAM',e.rates ?? cat.rates),[
-          [{text:'Открыть лот',url:giftLink(s)},{text:'Проверить заявку',url:bidLink(s.collectionId,s.offerId,bot.username)}],
-          [{text:'Расчёт и условия',url:checkLink}]]);
+        await bot.send(shortSignal(s.name||'Подарок',s.number,ask,bid,s.profit,'GRAM',e.rates ?? cat.rates),
+          signalButtons(giftLink(s),bidLink(s.collectionId,s.offerId,bot.username),checkLink,s.collectionId));
         record('sent',{code:id}); outbox.delete(id);
       } catch (err) { console.error('Уведомление пока не доставлено. ' + err.message); break; }
     }

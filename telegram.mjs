@@ -1,7 +1,15 @@
 import {randomBytes} from 'node:crypto';
 import {readFileSync, writeFileSync, mkdirSync, renameSync} from 'node:fs';
 import {join} from 'node:path';
-import {sleep} from './portals.mjs';
+import {collectionLink,sleep} from './portals.mjs';
+
+const collectionButton = id => ({text:'Коллекция в Portals',url:collectionLink(id)});
+export function signalButtons(lotUrl,buyerUrl,detailsUrl,collectionId) {
+  const lot={text:'Открыть лот',url:lotUrl};
+  const details={text:'Расчёт и условия',url:detailsUrl};
+  if (!collectionId) return [[lot,{text:'Пост покупателя',url:buyerUrl}],[details]];
+  return [[lot,collectionButton(collectionId)],[{text:'Проверить заявку',url:buyerUrl},details]];
+}
 
 function telegramApi(token) {
   if (!/^\d+:[\w-]{15,}$/.test(token || '')) throw Error('Проверь токен от @BotFather.');
@@ -52,7 +60,7 @@ export async function personalBot(token, dir) {
   if (me.id !== target.bot) throw Error('Токен сменился. Повтори start.cmd telegram.');
   const send = (text, buttons) => tg('sendMessage',{chat_id:target.chat,text,
     link_preview_options:{is_disabled:true}, ...(buttons ? {reply_markup:{inline_keyboard:buttons}} : {})});
-  const openPortals=[[{text:'Открыть Portals',url:'https://t.me/portals/market'}]];
+  const sendCheck = reply => send(reply.text,reply.collectionId ? [[collectionButton(reply.collectionId)]] : undefined);
   return {send, username:me.username, async listen(check, running, status, liveBid, importPost, details) {
     let offset = 0;
     while (running()) {
@@ -71,8 +79,8 @@ export async function personalBot(token, dir) {
           if (bid) {
             let result;
             try { result=await liveBid(bid[1]); }
-            catch { result='Сейчас не удалось проверить заявку в Portals. Попробуй ещё раз.'; }
-            await send(result,openPortals);
+            catch { result={text:'Сейчас не удалось проверить заявку в Portals. Попробуй ещё раз.'}; }
+            await sendCheck(result);
             continue;
           }
           const detail=/^\/start details_([0-9a-f]{20})$/.exec(text);
@@ -92,8 +100,8 @@ export async function personalBot(token, dir) {
           if (match) {
             let result;
             try { result = await check(match[1]); }
-            catch (e) { result = 'Не удалось обновить рынок. ' + e.message; }
-            await send(result,openPortals);
+            catch (e) { result = {text:'Не удалось обновить рынок. ' + e.message}; }
+            await sendCheck(result);
           }
         }
       } catch (e) { console.error(e.message); await sleep(5000); }

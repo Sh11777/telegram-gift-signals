@@ -1,5 +1,5 @@
 import {display, netAfterFee, units, uuid, ratePerGram as rate, rubleSummary} from './market.mjs';
-import {offersFor} from './portals.mjs';
+import {offersFor,collectionLink} from './portals.mjs';
 import {readFragmentGift} from './public-market.mjs';
 import {readChatPost} from './chat-feed.mjs';
 
@@ -72,7 +72,7 @@ export function portalBidQuote(c,b,fee,botName,seenAt) {
   for (const [key,plural] of Object.entries(attributes)) if (b.scope[plural]?.length) traits[key]=b.scope[plural];
   return {side:'bid',source:'Portals',collection:c.name,number:null,traits,price:display(b.bid),
     currency:'GRAM',seenAt,expiresAt:b.expires_at == null ? null : Date.parse(b.expires_at),saleFee:fee,id:b.id,
-    url:botName ? bidLink(c.id,b.id,botName) : 'https://portal-market.com/partners/collection-offers/'+c.id+'/all'};
+    url:botName ? bidLink(c.id,b.id,botName) : collectionLink(c.id)};
 }
 
 function portalAsk(c,g) {
