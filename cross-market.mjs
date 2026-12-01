@@ -64,13 +64,15 @@ export function decodeBid(payload) {
   return [payload.slice(0,22),payload.slice(22)].map(part => Buffer.from(part,'base64url').toString('hex')
     .replace(/^(........)(....)(....)(....)(............)$/,'$1-$2-$3-$4-$5'));
 }
+export function bidLink(collectionId,offerId,botName) {
+  return 'https://t.me/'+botName+'?start=bid_'+encodeIds(collectionId,offerId);
+}
 export function portalBidQuote(c,b,fee,botName,seenAt) {
   const traits = {};
   for (const [key,plural] of Object.entries(attributes)) if (b.scope[plural]?.length) traits[key]=b.scope[plural];
-  const token = encodeIds(c.id,b.id);
   return {side:'bid',source:'Portals',collection:c.name,number:null,traits,price:display(b.bid),
     currency:'GRAM',seenAt,expiresAt:b.expires_at == null ? null : Date.parse(b.expires_at),saleFee:fee,id:b.id,
-    url:botName ? 'https://t.me/'+botName+'?start=bid_'+token : 'https://portal-market.com/partners/collection-offers/'+c.id+'/all'};
+    url:botName ? bidLink(c.id,b.id,botName) : 'https://portal-market.com/partners/collection-offers/'+c.id+'/all'};
 }
 
 function portalAsk(c,g) {

@@ -33,17 +33,40 @@ function rubleAmount(amount,currency,rates) {
   return rubleGroups.format(cents / 100n)+','+String(cents % 100n).padStart(2,'0')+' ₽';
 }
 
+export function quotedPrice(price,currency,rates = {}) {
+  const rubles = rubleAmount(price,currency,rates);
+  if (currency === 'RUB') return rubles;
+  const nativePrice = String(price).replace('.',',')+' '+currency;
+  return rubles.startsWith('нет курса') ? nativePrice+' (нет курса ₽)' : nativePrice+' · '+rubles;
+}
+
+function rateNote(currencies,rates) {
+  const rate = ratePerGram('RUB',rates);
+  if (!rate || !currencies.some(c=>c!=='RUB' && ratePerGram(c,rates)>0n)) return '';
+  const time = rates.asOf ? new Date(rates.asOf).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'})+' МСК' : '';
+  return 'Курс Portals'+(time?' на '+time:'')+' · 1 GRAM ≈ '+display(rate).replace('.',',')+' ₽';
+}
+
+export function shortSignal(name,number,ask,bid,result,currency,rates = {},preliminary = false) {
+  const quoteLine=(action,q)=>{
+    const minutes=Math.floor((Date.now()-q.seenAt)/60000);
+    const age=minutes>=1?' · '+minutes+' мин назад':'';
+    return action+' · '+q.source+' · '+quotedPrice(q.price,q.currency,rates)+age;
+  };
+  return [name+' #'+number,
+    quoteLine('Купить',ask),quoteLine('Продать',bid),
+    (preliminary ? 'Остаток до переноса и других сборов' : 'Прибыль после комиссии')+' · '+quotedPrice(result,currency,rates),
+    rateNote([ask.currency,bid.currency,currency],rates),
+  ].filter(Boolean).join('\n');
+}
+
 export function rubleSummary(ask,bid,result,currency,rates = {},preliminary = false) {
   const lines = [
     'В рублях · покупка '+rubleAmount(ask.price,ask.currency,rates)+' · продажа '+rubleAmount(bid.price,bid.currency,rates),
     (preliminary ? 'Остаток до непроверенных расходов' : 'Расчётная чистая прибыль')+' · '+rubleAmount(result,currency,rates),
   ];
-  const rate = ratePerGram('RUB',rates);
-  if (rate && [ask.currency,bid.currency,currency].some(c=>c!=='RUB' && ratePerGram(c,rates)>0n)) {
-    const time = rates.asOf ? new Date(rates.asOf).toLocaleTimeString('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit'})+' МСК' : '';
-    lines.push('Курс Portals'+(time?' на '+time:'')+' · 1 GRAM ≈ '+display(rate).replace('.',',')+' ₽');
-  }
-  return lines.join('\n');
+  lines.push(rateNote([ask.currency,bid.currency,currency],rates));
+  return lines.filter(Boolean).join('\n');
 }
 export function settings(raw) {
   const limits = {autoCollectionCount: [1, 25], minOfferSeconds: [0, 3600],

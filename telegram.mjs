@@ -52,7 +52,8 @@ export async function personalBot(token, dir) {
   if (me.id !== target.bot) throw Error('Токен сменился. Повтори start.cmd telegram.');
   const send = (text, buttons) => tg('sendMessage',{chat_id:target.chat,text,
     link_preview_options:{is_disabled:true}, ...(buttons ? {reply_markup:{inline_keyboard:buttons}} : {})});
-  return {send, username:me.username, async listen(check, running, status, liveBid, importPost) {
+  const openPortals=[[{text:'Открыть Portals',url:'https://t.me/portals/market'}]];
+  return {send, username:me.username, async listen(check, running, status, liveBid, importPost, details) {
     let offset = 0;
     while (running()) {
       try {
@@ -68,7 +69,15 @@ export async function personalBot(token, dir) {
           }
           const bid=/^\/start bid_([\w-]{44})$/.exec(text);
           if (bid) {
-            await send(await liveBid(bid[1]));
+            let result;
+            try { result=await liveBid(bid[1]); }
+            catch { result='Сейчас не удалось проверить заявку в Portals. Попробуй ещё раз.'; }
+            await send(result,openPortals);
+            continue;
+          }
+          const detail=/^\/start details_([0-9a-f]{20})$/.exec(text);
+          if (detail) {
+            await send(details(detail[1]));
             continue;
           }
           const command = /^\/(start|status)(?:@(\w+))?$/i.exec(text);
@@ -84,7 +93,7 @@ export async function personalBot(token, dir) {
             let result;
             try { result = await check(match[1]); }
             catch (e) { result = 'Не удалось обновить рынок. ' + e.message; }
-            await send(result);
+            await send(result,openPortals);
           }
         }
       } catch (e) { console.error(e.message); await sleep(5000); }

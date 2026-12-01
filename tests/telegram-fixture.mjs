@@ -3,7 +3,7 @@ import {readFileSync,appendFileSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 const dir=process.env.GIFT_DATA_DIR;
-let checkAnswered=false, paired=false, commandsSent=false;
+let checkAnswered=false, paired=false, commandsSent=false, leadChecked=false;
 globalThis.fetch=async (url, opts={})=>{
   const u=new URL(url);
   if(u.hostname==='portal-market.com' && opts.method==='GET'){
@@ -43,6 +43,13 @@ globalThis.fetch=async (url, opts={})=>{
       } else if(!checkAnswered && process.argv[2]==='watch' && existsSync(join(dir,'events.jsonl'))){
         const event=readFileSync(join(dir,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse).find(e=>e.type==='signal');
         if(event) {checkAnswered=true;result=[{update_id:7,message:{chat:{type:'private',id:9876},from:{id:9876},text:'/start check_'+event.code}}];}
+      } else if(!leadChecked && process.argv[2]==='watch' && existsSync(join(dir,'events.jsonl'))){
+        const lead=readFileSync(join(dir,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse).find(e=>e.type==='lead');
+        if(lead) {
+          leadChecked=true;
+          const commands=[new URL(lead.bidUrl).searchParams.get('start'),'details_'+lead.code];
+          result=commands.map((command,i)=>({update_id:8+i,message:{chat:{type:'private',id:9876},from:{id:9876},text:'/start '+command}}));
+        }
       }
       result??=[];break;
     }

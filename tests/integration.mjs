@@ -36,24 +36,33 @@ const messages=()=>readFileSync(join(dir,'tg-messages.jsonl'),'utf8').trim().spl
 try {
   const end=Date.now()+45000;
   while(Date.now()<end && !(events().some(e=>e.type==='paper') && events().some(e=>e.type==='lead') &&
-    messages().some(m=>m.text.startsWith('Повторная проверка'))))await wait(250);
+    messages().some(m=>m.text.startsWith('Расчёт на момент сигнала'))))await wait(250);
   assert.equal(events().filter(e=>e.type==='signal').length,1);
   assert.ok(events().some(e=>e.type==='paper'&&e.status==='same'));
   assert.ok(events().some(e=>e.type==='sent'));
-  const alert=messages().find(m=>m.reply_markup);
-  assert.match(alert.text,/покупка 1\s900,00 ₽ · продажа 2\s000,00 ₽/);
-  assert.match(alert.text,/Расчётная чистая прибыль · 60,00 ₽/);
-  assert.ok(alert.reply_markup.inline_keyboard[0][1].url.includes('?start=check_'));
+  const alert=messages().find(m=>m.text.includes('Прибыль после комиссии'));
+  assert.match(alert.text,/Купить · Portals · 19 GRAM · 1\s900,00 ₽/);
+  assert.match(alert.text,/Продать · Portals · 20 GRAM · 2\s000,00 ₽/);
+  assert.match(alert.text,/Прибыль после комиссии · 0,6 GRAM · 60,00 ₽/);
+  assert.equal(alert.text.split('\n').length,5);
+  assert.ok(alert.reply_markup.inline_keyboard[0][1].url.includes('?start=bid_'));
+  assert.ok(alert.reply_markup.inline_keyboard[1][0].url.includes('?start=check_'));
   assert.ok(messages().some(m=>m.text.startsWith('Повторная проверка')));
   assert.equal(messages().filter(m=>m.text.startsWith('Чат подключён.')).length,1);
   assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Любой плюс после комиссии')));
   assert.ok(messages().every(m=>m.chat_id===9876));
-  const lead=messages().find(m=>m.text.startsWith('Предварительная связка'));
-  assert.ok(lead.text.includes('Остаток до непроверенных расходов: 7.6 GRAM'));
-  assert.match(lead.text,/покупка 1\s200,00 ₽ · продажа 2\s000,00 ₽/);
-  assert.match(lead.text,/Остаток до непроверенных расходов · 760,00 ₽/);
+  const lead=messages().find(m=>m.text.startsWith('Test Gift #21'));
+  assert.equal(lead.text.split('\n').length,5);
+  assert.match(lead.text,/Купить · Bubble · MRKT · 12 GRAM · 1\s200,00 ₽/);
+  assert.match(lead.text,/Продать · Portals · 20 GRAM · 2\s000,00 ₽/);
+  assert.match(lead.text,/Остаток до переноса и других сборов · 7,6 GRAM · 760,00 ₽/);
   assert.match(lead.text,/Курс Portals на \d{2}:\d{2} МСК · 1 GRAM ≈ 100 ₽/);
   assert.equal(lead.reply_markup.inline_keyboard[0][0].url,'https://t.me/bubbl/app?startapp=gift-11');
+  const checked=messages().find(m=>m.text.startsWith('Заявка активна'));
+  assert.match(checked.text,/После комиссии Portals · 19,6 GRAM/);
+  assert.equal(checked.reply_markup.inline_keyboard[0][0].url,'https://t.me/portals/market');
+  assert.match(checked.text,/Мои подарки.+Quick Sale/);
+  assert.ok(messages().some(m=>m.text.startsWith('Расчёт на момент сигнала') && m.text.includes('Учтённые расходы')));
   assert.match(lead.reply_markup.inline_keyboard[0][1].url,/^https:\/\/t\.me\/demo_fake_bot\?start=bid_[\w-]{44}$/);
 } finally { watch.proc.kill(); await watch.done; }
 const check=await start(['check',events().find(e=>e.type==='signal').code]).done;
