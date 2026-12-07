@@ -9,7 +9,7 @@ const scratch=dirname(fileURLToPath(import.meta.url));
 const run=mkdtempSync(join(tmpdir(),'gift-signals-test-')),dir=join(run,'data');
 mkdirSync(dir);
 mkdirSync(join(run,'app'));
-for (const name of ['scanner.mjs','sales.mjs','market.mjs','portals.mjs','telegram.mjs','demo.mjs','settings.json',
+for (const name of ['scanner.mjs','market.mjs','portals.mjs','telegram.mjs','demo.mjs','settings.json',
   'cross-market.mjs','public-market.mjs','external-sources.mjs','chat-feed.mjs','group-reader.mjs','telegram-market.mjs','swift.mjs','stats.mjs','gift-history.mjs','getgems-onchain.mjs','scan-control.mjs']) {
   copyFileSync(join(dirname(scratch),name),join(run,'app',name));
 }
@@ -54,7 +54,7 @@ try {
   assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Любой плюс после комиссии.')));
   assert.ok(messages().every(m=>m.chat_id===9876));
   const menuCalls=readFileSync(join(dir,'menu.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(menuCalls.find(call=>call.scope?.chat_id===9876).commands.map(c=>c.command),['start','stop','stats','status','sales']);
+  assert.deepEqual(menuCalls.find(call=>call.scope?.chat_id===9876).commands.map(c=>c.command),['start','stop','stats','status']);
   assert.ok(menuCalls.some(call=>call.chat_id===9876 && call.menu_button?.type==='commands'));
   const summaries=messages().filter(m=>m.text.startsWith('📊 Статистика'));
   assert.equal(summaries.length,3);
@@ -67,10 +67,6 @@ try {
     assert.equal(summary.reply_markup.keyboard[1][0].text,'📊 Статистика');
   }
   const lead=messages().find(m=>m.text.startsWith('Test Gift #21'));
-  const sales=messages().find(m=>m.text.startsWith('🏷 Продажи'));
-  assert.match(sales.text,/Разница 6 GRAM/);
-  assert.match(sales.text,/Новые лоты Portals/);
-  assert.equal(sales.reply_markup.inline_keyboard[0][0].url,'https://t.me/bubbl/app?startapp=gift-11');
   assert.equal(lead.text.split('\n').length,5);
   assert.match(lead.text,/Купить · Bubble · MRKT · 12 GRAM · 1\s200,00 ₽/);
   assert.match(lead.text,/Продать · Portals · 20 GRAM · 2\s000,00 ₽/);

@@ -76,17 +76,22 @@ export function portalBidQuote(c,b,fee,botName,seenAt) {
     url:botName ? bidLink(c.id,b.id,botName) : collectionLink(c.id)};
 }
 
-export function portalAsk(c,g) {
+function portalAsk(c,g) {
   if (!uuid(g.id) || !Number.isSafeInteger(g.external_collection_number) || g.collection_id !== c.id ||
-      g.status !== 'listed' || g.is_owned !== false || !Array.isArray(g.attributes) ||
+      g.status !== 'listed' || g.is_owned !== false || g.bundle_id || g.fiat_purchase_in_progress || !Array.isArray(g.attributes) ||
+      !/^\d+(?:\.\d{1,9})?$/.test(String(g.price)) || units(g.price)<=0n ||
       (g.unlocks_at != null && !(Date.parse(g.unlocks_at) <= Date.now()))) return null;
   return {side:'ask',source:'Portals',collection:c.name,number:g.external_collection_number,
     traits:Object.fromEntries(g.attributes.map(a => [a.type,a.value])),price:g.price,currency:'GRAM',
     id:g.id,seenAt:Date.now(),url:'https://t.me/portals/market?startapp=gift_'+g.id};
 }
 
-async function listingsForBuyers(api,c,bids,cfg) {
+async function listingsForBuyers(api,c,bids,cfg,recentLots) {
   const queries = new Map(), found = new Map();
+  for(const gift of recentLots){
+    const ask=portalAsk(c,gift);
+    if(ask)found.set(ask.id,ask);
+  }
   for (const bid of bids) {
     const query = {collection_id:c.id,status:'listed',is_owned:'false',sort_by:'price asc',limit:String(cfg.lotsPerSearch)};
     if (bid.number != null) {
@@ -108,13 +113,13 @@ async function listingsForBuyers(api,c,bids,cfg) {
   return [...found.values()];
 }
 
-export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botName,round=0,details=readFragmentGift,post=readChatPost,currentFeed,seenAsk=()=>false}) {
+export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botName,round=0,details=readFragmentGift,post=readChatPost,currentFeed,seenAsk=()=>false,recentLots=[]}) {
   const local = [...new Map(quotes.filter(q => collectionKey(q.collection) === collectionKey(c.name) &&
     live(q,Date.now())).map(q=>[[q.side,q.source,q.id||q.url].join('|'),q])).values()];
   if (!local.length) return [];
   const bids = local.filter(q => q.side==='bid');
   const asks = local.filter(q => q.side==='ask');
-  if (api) asks.push(...await listingsForBuyers(api,c,bids,cfg));
+  if (api && bids.length) asks.push(...await listingsForBuyers(api,c,bids,cfg,recentLots));
   const best = new Map();
   let portalBids = orders.map(o=>portalBidQuote(c,o,fee,botName,Date.now()));
   let refreshed=false;
@@ -149,7 +154,7 @@ export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botN
   }
   const checkedPosts=new Map(), ready=[];
   async function current(q,other) {
-    if(other.feed && q.source==='Portals' && q.side==='ask') {
+    if(q.source==='Portals' && q.side==='ask') {
       const data=await api('nfts/search',{ids:q.id,collection_id:c.id,status:'listed',is_owned:'false',limit:'1'});
       const g=data.results.find(g=>g.id===q.id);
       return g?portalAsk(c,g):null;

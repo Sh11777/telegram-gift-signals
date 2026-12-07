@@ -82,15 +82,23 @@ export async function inspect(api, c, cfg, fee, round, skip = () => false, rates
   const offers = await offersFor(api,c.id,cfg);
   const found = new Map();
   const queries = queriesFor(offers,c.id,cfg,fee,round);
-  const general=queries.find(q=>!Object.keys(q).some(k=>k.startsWith('filter_by_')));
-  const sellers=general ?? {collection_id:c.id,status:'listed',is_owned:'false',sort_by:'price asc',limit:String(cfg.lotsPerSearch)};
-  delete sellers.max_price;
-  if(!general)queries.push(sellers);
-  let listings=[];
+  // Newly listed sellers may match traits outside this round's rotating searches.
+  let recentLots=[];
+  try {
+    recentLots=(await lots(api,{collection_id:c.id,status:'listed',is_owned:'false',
+      sort_by:'listed_at desc',limit:String(cfg.lotsPerSearch)})).filter(g=>g?.collection_id===c.id &&
+      !g.bundle_id && !g.fiat_purchase_in_progress && Number.isSafeInteger(g.external_collection_number) &&
+      g.external_collection_number>0 && /^\d+(?:\.\d{1,9})?$/.test(String(g.price)) && units(g.price)>0n);
+  } catch(err) {
+    if(err.fatal || err.paused)throw err;
+    console.error('Portals · свежие лоты: '+err.message);
+  }
+  for(const gift of recentLots){
+    const signal=evaluate(gift,offers,fee,cfg,Date.now());
+    if(signal && meetsRubleFloor(signal.profit,'GRAM',rates,cfg.minRub) && !skip(signal))found.set(gift.id,signal);
+  }
   for (const query of queries) {
-    const page=await lots(api,query);
-    if(query===sellers)listings=page;
-    for (const gift of page) {
+    for (const gift of await lots(api,query)) {
       const signal = evaluate(gift,offers,fee,cfg,Date.now());
       if (signal && meetsRubleFloor(signal.profit,'GRAM',rates,cfg.minRub) && !skip(signal)) found.set(gift.id,signal);
     }
@@ -100,9 +108,9 @@ export async function inspect(api, c, cfg, fee, round, skip = () => false, rates
   // One alert per collection per pass: competing gifts can consume the same bid.
   for (const candidate of candidates.slice(0,3)) {
     const fresh = await recheck(api,candidate,cfg,fee,rates);
-    if (fresh && !skip(fresh)) return {signal:fresh, offers:offers.length, scopes:queries.length, bids:offers,listings};
+    if (fresh && !skip(fresh)) return {signal:fresh, offers:offers.length, scopes:queries.length, bids:offers,recentLots};
   }
-  return {signal:null, offers:offers.length, scopes:queries.length, bids:offers,listings};
+  return {signal:null, offers:offers.length, scopes:queries.length, bids:offers,recentLots};
 }
 export async function recheck(api, previous, cfg, fee, rates = {}) {
   const started = Date.now();

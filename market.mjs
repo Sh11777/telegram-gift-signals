@@ -159,7 +159,7 @@ export function queriesFor(offers, collection, cfg, fee, round) {
 }
 export function evaluate(gift, offers, fee, cfg, now, pinnedId) {
   if (!gift || !uuid(gift.id) || !uuid(gift.collection_id) || gift.status !== 'listed' ||
-      gift.is_owned !== false || !Array.isArray(gift.attributes) || !gift.price ||
+      gift.is_owned !== false || gift.bundle_id || gift.fiat_purchase_in_progress || !Array.isArray(gift.attributes) || !gift.price ||
       (gift.unlocks_at != null && !(Date.parse(gift.unlocks_at) <= now))) return null;
   const ask = units(gift.price);
   if (ask <= 0n || (cfg.cap !== null && ask > cfg.cap)) return null;

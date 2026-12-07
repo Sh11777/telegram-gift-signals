@@ -48,7 +48,7 @@ export function externalSources() {
   }
   const add = q => { if (Date.now()-q.seenAt<86400000) { submitted.set(q.url,q); notice(q); } };
   const live=liveCandidates();
-  return {add,pendingNames,remember:live.remember,currentListing:q=>native.current(q),
+  return {add,pendingNames,remember:live.remember,
     candidate:(cfg,rates,seen)=>live.next(native.list(),cfg,rates,seen),
     close(){native.close();groups.close();},pause(){native.close();groups.close();live.clear();next=0;},
     status() {

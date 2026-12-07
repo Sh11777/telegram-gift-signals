@@ -14,6 +14,23 @@ const original = (await demoApi(dataPath))[0].offers;
 const [gift, otherColor, locked] = (await demoApi('nfts/search')).results;
 const now = Date.now();
 const eligible = rows => activeOffers([{offers:rows}],c.id,now,20);
+test('Новый лот за пределами обычной выдачи даёт сигнал только при живой паре',async()=>{
+  let active=true, available=true;
+  const api=async(path,params)=>{
+    if(path===dataPath)return [{offers:active?original:[]}];
+    assert.equal(path,'nfts/search');
+    if(params.ids)return {results:available?[gift]:[]};
+    if(params.sort_by!=='listed_at desc')return {results:[]};
+    assert.equal(params.max_price,undefined);
+    return {results:[gift,otherColor]};
+  };
+  const run=()=>inspect(api,c,sampleCfg,fee,0);
+  assert.equal((await run()).signal.giftId,gift.id);
+  available=false;
+  assert.equal((await run()).signal,null);
+  active=false;available=true;
+  assert.equal((await run()).signal,null);
+});
 test('Full Portals page: collect general bids, keep rotating traits, recheck and drop closed bids',async()=>{
   const id='00000000-0000-4000-8000-000000666666';
   const rows=Array.from({length:100},(_,i)=>({...original[0],collection_id:id,

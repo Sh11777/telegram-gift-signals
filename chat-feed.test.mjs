@@ -76,12 +76,13 @@ test('gyaruNFT reads both directions and keeps the original actionable post for 
       searchTerms.add(term);
       if (term==='куплю') rows=post('gyaruNFT','21','Куплю любой Toy Bear за 12 TON');
       if (term==='продам') rows=post('gyaruNFT','22','Продам за 950 руб<br/>'+item);
+      if (term===null) rows=post('gyaruNFT','23','WTS for 9 TON<br/>'+item);
     }
     if (u.pathname==='/gyaruNFT/22') rows=post('gyaruNFT','22','Продано<br/>'+item);
     return new Response('<section class="tgme_channel_history">'+rows+'</section>');
   };
   const rows=await readChatQuotes(request,{now});
-  assert.deepEqual([...searchTerms].sort(),['куплю','продам']);
-  assert.deepEqual(rows.map(q=>[q.side,q.price]),[['ask','950'],['bid','12']]);
+  assert.deepEqual([...searchTerms].sort(),[null,'куплю','продам']);
+  assert.deepEqual(rows.map(q=>[q.side,q.price]),[['ask','950'],['bid','12'],['ask','9']]);
   assert.equal(await readChatPost(rows[0].url,request,now),null);
 });

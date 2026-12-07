@@ -9,6 +9,18 @@ import {catalog,offersFor} from './portals.mjs';
 
 const cfg=settings({...JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))),minProfitRub:'0'});
 const now=Date.now();
+test('Свежий продавец Portals и покупатель из чата проходят повторную проверку по отдельности',async()=>{
+  const {data,fee}=await catalog(demoApi),c=data.collections[0];
+  const [gift]=(await demoApi('nfts/search')).results;
+  const buyer={side:'bid',source:'Telegram @buyer',collection:c.name,number:42,traits:{},price:'25',
+    currency:'TON',url:'https://t.me/buyer/2',seenAt:now};
+  const api=async(path,p)=>({results:p.ids===gift.id?[gift]:[]});
+  const opts={api,c,orders:[],fee,quotes:[buyer],cfg,rates:{},recentLots:[gift],post:async()=>buyer};
+  assert.equal((await crossForCollection(opts))[0].ask.id,gift.id);
+  assert.deepEqual(await crossForCollection({...opts,post:async()=>null}),[]);
+  assert.deepEqual(await crossForCollection({...opts,api:async()=>({results:[]})}),[]);
+  assert.deepEqual(await crossForCollection({...opts,quotes:[]}),[]);
+});
 test('Для покупателя из чата кнопка ведёт на исходное объявление',()=>{
   const post='https://t.me/buyer/45';
   const lot='https://fragment.com/gift/example-1';

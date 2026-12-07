@@ -158,7 +158,8 @@ export async function readChatQuotes(request=fetch, {now=Date.now(),onError=()=>
   const result = new Map();
   let successes = 0;
   for (const channel of channels) {
-    const terms = channel==='TavernaMerchant' ? [''] : ['продам','куплю'];
+    // The unfiltered page also catches fresh WTS, selling and «продаю» posts.
+    const terms = channel==='TavernaMerchant' ? [''] : ['продам','куплю',''];
     for (const term of terms) {
       try {
         const url='https://t.me/s/'+channel+(term ? '?q='+encodeURIComponent(term) : '');
