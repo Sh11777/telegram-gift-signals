@@ -136,7 +136,7 @@ async function main() {
     const cap = cfg.cap === null ? 'Любая цена покупки.' : 'Лимит покупки '+raw.maxBuyGram+' GRAM.';
     const threshold = cfg.minRub>0n ? 'Минимальный расчётный результат после учтённых расходов — '+display(cfg.minRub)+' ₽. Сделки ниже порога пропускаю.' :
       cfg.min===0n && cfg.roi===0n ? 'Любой плюс после комиссии.' :
-      cfg.min===0n && cfg.roi===0n ? 'Подходит любая положительная прибыль после учтённых расходов.' : 'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
+      'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
     return (scanning.enabled?'Сканер Portals запущен.':'Поиск остановлен. Обработчик Telegram на связи.')+'\n'+latest+
       (lastScanError?'\nПоследняя ошибка: '+lastScanError:'')+'\n'+cap+' '+threshold+'\n'+external.status();
   };

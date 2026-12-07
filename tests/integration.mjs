@@ -51,7 +51,7 @@ try {
   assert.deepEqual(alert.reply_markup.inline_keyboard.map(row=>row.map(button=>button.text)),[['Открыть лот','Коллекция в Portals']]);
   assert.ok(messages().some(m=>m.text.startsWith('Повторная проверка')));
   assert.equal(messages().filter(m=>m.text.startsWith('Чат подключён.')).length,1);
-  assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Подходит любая положительная прибыль после учтённых расходов.')));
+  assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Любой плюс после комиссии.')));
   assert.ok(messages().every(m=>m.chat_id===9876));
   const menuCalls=readFileSync(join(dir,'menu.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(menuCalls.find(call=>call.scope?.chat_id===9876).commands.map(c=>c.command),['start','stop','stats','status']);
