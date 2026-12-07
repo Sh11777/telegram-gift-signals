@@ -1,12 +1,21 @@
 import {readMarketQuotes,readFragmentCollection,readBubbleCollection} from './public-market.mjs';
 import {readChatQuotes} from './chat-feed.mjs';
 import {collectionKey} from './cross-market.mjs';
+import {swiftMarket} from './swift.mjs';
+import {telegramMarket} from './telegram-market.mjs';
+import {groupReader} from './group-reader.mjs';
+import {getgemsOnchain} from './getgems-onchain.mjs';
 
 export function externalSources() {
+  const swift=process.env.GIFT_SWIFT_KEY ? swiftMarket(process.env.GIFT_SWIFT_KEY) : null;
+  const native=telegramMarket(), groups=groupReader();
+  const onchain=getgemsOnchain();
   const feeds = [
     {name:'Fragment',read:readMarketQuotes,rows:[]},
+    {name:'Getgems · продажи в блокчейне TON',read:onchain.read,rows:[]},
     {name:'публичные Telegram-объявления',read:readChatQuotes,rows:[]},
   ];
+  if (groups.enabled) feeds.push({name:'Три OTC-чата',read:groups.read,rows:[]});
   const submitted = new Map(), collectionStatus = new Map(), pendingNames = new Map(), knownPosts = new Map();
   let next = 0;
   function notice(q) {
@@ -15,12 +24,17 @@ export function externalSources() {
     knownPosts.set(q.url,{fingerprint,at:q.seenAt});
   }
   const add = q => { if (Date.now()-q.seenAt<86400000) { submitted.set(q.url,q); notice(q); } };
-  return {add,pendingNames,
+  return {add,pendingNames,close(){native.close();groups.close();},pause(){native.close();groups.close();next=0;},
     status() {
       return [...feeds.map(f=>f.name+' — '+(f.error?'ошибка чтения':!f.at?'ожидает чтения':f.rows.length+' котировок')),
+        'Рынок Telegram (see.tg) — '+native.status(),
+        'OTC-чаты — '+groups.status(),
+        'Sales Tracker — ручной поиск: https://salestracker.tg/deals',
+        ...(swift?[]:['Swift · покупатели MRKT/Getgems и лоты Marketapp/MRKT/Getgems — нужен ключ Swift']),
         ...[...collectionStatus].map(([name,value])=>name+' — '+value)].join('; ');
     },
     async refresh(portalNames) {
+      native.connect();
       if (Date.now()<next) return;
       next=Date.now()+90000;
       for (const [url,q] of submitted) if (Date.now()-q.seenAt>86400000) submitted.delete(url);
@@ -28,7 +42,7 @@ export function externalSources() {
       await Promise.all(feeds.map(async f=>{
         try {
           f.rows=await f.read();
-          for (const q of f.rows) if (q.source.startsWith('Telegram @')) {
+          for (const q of f.rows) if (q.source.startsWith('Telegram @') || q.feed==='getgems-onchain') {
             notice(q);
             if (!portalNames.has(collectionKey(q.collection))) pendingNames.set(collectionKey(q.collection),q.collection);
           }
@@ -41,6 +55,7 @@ export function externalSources() {
         }
       }));
       for (const q of submitted.values()) if (!portalNames.has(collectionKey(q.collection))) pendingNames.set(collectionKey(q.collection),q.collection);
+      console.log('Рынок Telegram (see.tg) · '+native.status());
     },
     async forCollection(name) {
       const local = await Promise.all([
@@ -56,7 +71,36 @@ export function externalSources() {
           console.error(provider+' · '+e.message); return [];
         }
       }));
-      return [...feeds.flatMap(f=>f.rows),...submitted.values(),...local.flat()];
+      const quotes=[...feeds.flatMap(f=>f.rows),...submitted.values(),...local.flat(),
+        ...native.list().filter(q=>collectionKey(q.collection)===collectionKey(name))];
+      if (swift) {
+        for (const kind of ['book','lots']) {
+          const label=kind==='book'?'Swift · заявки MRKT/Getgems':'Swift · лоты MRKT/Getgems/Marketapp';
+          try {
+            const result=await swift[kind](name);
+            const rows=kind==='book'?result.rows:result;
+            collectionStatus.set(label,name+' · '+rows.length+(result.partial?' (часть выдачи)':''));
+            quotes.push(...rows);
+          } catch(e) {collectionStatus.set(label,e.message);}
+        }
+      }
+      return quotes;
+    },
+    checker() {
+      const books=new Map(), checkedNfts=new Map();
+      return async q=>{
+        if (q.feed==='getgems-onchain') {
+          if (!checkedNfts.has(q.id)) checkedNfts.set(q.id,onchain.current(q));
+          return checkedNfts.get(q.id);
+        }
+        if(q.feed==='group') return groups.current(q);
+        if(q.feed==='see') return native.current(q);
+        if(q.source.startsWith('Bubble')) return (await readBubbleCollection(q.collection)).find(a=>a.url===q.url && a.number===q.number && a.venue===q.venue) ?? null;
+        if(q.feed!=='swift') return q;
+        if(q.side==='ask') return (await swift.lots(q.collection,q.number)).find(a=>a.venue===q.venue && a.number===q.number && a.url===q.url) ?? null;
+        if(!books.has(q.collection)) books.set(q.collection,swift.book(q.collection));
+        return (await books.get(q.collection)).rows.find(b=>b.venue===q.venue && b.id===q.id) ?? null;
+      };
     },
   };
 }

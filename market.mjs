@@ -20,6 +20,16 @@ export function ratePerGram(currency,rates = {}) {
   return /^\d+(?:\.\d{1,9})?$/.test(String(value)) ? units(value) : 0n;
 }
 
+export function meetsRubleFloor(profit,currency,rates = {},minimum = 0n) {
+  let value;
+  try { value=units(profit); } catch { return false; }
+  if(value<=0n)return false;
+  if(minimum===0n)return true;
+  if(currency==='RUB')return value>=minimum;
+  const rub=ratePerGram('RUB',rates),source=ratePerGram(currency,rates);
+  return rub>0n && source>0n && value*rub>=minimum*source;
+}
+
 const rubleGroups = new Intl.NumberFormat('ru-RU',{useGrouping:true});
 function rubleAmount(amount,currency,rates) {
   const value = units(amount);
@@ -51,7 +61,8 @@ export function shortSignal(name,number,ask,bid,result,currency,rates = {},preli
   const quoteLine=(action,q)=>{
     const minutes=Math.floor((Date.now()-q.seenAt)/60000);
     const age=minutes>=1?' · '+minutes+' мин назад':'';
-    return action+' · '+q.source+' · '+quotedPrice(q.price,q.currency,rates)+age;
+    const ref=q.feed==='swift' && q.side==='bid' && q.button!=='Открыть заявку' ? ' · ID '+q.id : '';
+    return action+' · '+q.source+' · '+quotedPrice(q.price,q.currency,rates)+age+ref;
   };
   return [name+' #'+number,
     quoteLine('Купить',ask),quoteLine('Продать',bid),
@@ -77,7 +88,7 @@ export function settings(raw) {
   }
   if (!Array.isArray(raw.collections) || !raw.collections.every(n => typeof n === 'string' && n.trim()))
     throw Error('collections должен содержать список названий.');
-  return {...raw, cap: raw.maxBuyGram == null ? null : units(raw.maxBuyGram), min: units(raw.minProfitGram),
+  return {...raw, cap: raw.maxBuyGram == null ? null : units(raw.maxBuyGram), min: units(raw.minProfitGram),minRub:units(raw.minProfitRub ?? '0'),
     roi: units(raw.minReturnPercent), extra: units(raw.extraCostGram)};
 }
 export function baseFee(config) {

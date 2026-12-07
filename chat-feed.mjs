@@ -1,5 +1,5 @@
 // Public Telegram excerpts only; replies and private messages are never fetched.
-const channels = ['nyamcatNFT', 'topicNFTcf', 'pixel_nft', 'NFTgifts_cf', 'TavernaMerchant'];
+const channels = ['nyamcatNFT', 'topicNFTcf', 'pixel_nft', 'NFTgifts_cf', 'TavernaMerchant', 'gyaruNFT'];
 const day = 24 * 60 * 60 * 1000;
 const publicPost = /^https:\/\/t\.me\/([A-Za-z][A-Za-z0-9_]{3,31})\/([1-9]\d{0,11})\/?$/i;
 const giftPattern = /(?<![\p{L}\d._\/@=?&%-])(?:https?:\/\/)?t\.me\/nft\/([A-Za-z][A-Za-z0-9]{1,60})-([1-9]\d{0,8})(?![\w/-])/giu;

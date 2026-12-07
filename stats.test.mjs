@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {spreadStats} from './stats.mjs';
+
+const now = 8000000;
+const hour = 3600000;
+const first = {type:'lead',at:10,currency:'GRAM',room:'0.3',
+  text:'Предварительная связка · Bow Tie #10\nКурс Portals на 09:14 МСК · 1 GRAM ≈ 80,5 ₽'};
+const repeat = {type:'signal',at:now,signal:{name:'Bow-Tie',number:10,profit:'0.1'},rates:{RUB:'81'}};
+
+test('uses the earliest spread per physical gift in each window, even across venues and changed quotes', async () => {
+  const events = [repeat, first, {...first, at:now+1, room:'999'},
+    {type:'lead',at:now-hour,currency:'TON',room:'0.2',collection:'Bow Tie',number:11,rates:{RUB:'100'}},
+    {type:'lead',at:now-5,currency:'GRAM',room:'0.5',collection:'Другой подарок',number:10,rates:{RUB:'70'}},
+    {type:'paper',at:now,signal:{profit:'500'}}, {type:'trade-sell',at:now}];
+  const result = await spreadStats(events,{},now);
+  assert.match(result,/Последние 60 минут · 0,6 TON \(≈ 43,10 ₽\)/);
+  assert.match(result,/За всё время · 1 TON \(≈ 79,15 ₽\)/);
+  assert.doesNotMatch(result,/сделок|покупки|\/sell|\/buy|последний доступный/);
+});
+
+test('older leads without saved rates use the fallback only for RUB and preserve small spreads', async () => {
+  const older = {...first,room:'0.00001',text:'Предварительная связка · Whip Cupcake #67268'};
+  const result = await spreadStats([older,repeat],{RUB:'1000'},now);
+  assert.match(result,/За всё время · 0,10001 TON \(≈ 8,11 ₽\)/);
+  assert.match(result,/последний доступный курс/);
+  assert.match(await spreadStats([older,repeat],{},now),/За всё время · 0,10001 TON \(≈ 8,10 ₽\)/);
+  assert.match(await spreadStats([older],{},now),/0,00001 TON \(курс ₽ недоступен\)/);
+});
+
+test('ignores malformed events and does not add unsupported currencies to TON', async () => {
+  const other = {type:'lead',at:now,currency:'XTR',room:'12',collection:'Snake Box',number:2};
+  const result = await spreadStats([other,{...other,room:'-',number:4}],{},now);
+  assert.match(result,/За всё время · 0 TON \(≈ 0,00 ₽\) \+ 12 XTR/);
+  assert.match(await spreadStats([],{},now),/Последние 60 минут · 0 TON \(≈ 0,00 ₽\)/);
+});

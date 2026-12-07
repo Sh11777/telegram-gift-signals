@@ -3,13 +3,16 @@ import {readFileSync, existsSync, mkdirSync, appendFileSync, createReadStream} f
 import {createInterface} from 'node:readline';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {collectionsForScan, settings, units, rubleSummary, shortSignal, quotedPrice, netAfterFee, display} from './market.mjs';
+import {collectionsForScan, settings, units, rubleSummary, shortSignal, quotedPrice, netAfterFee, display, meetsRubleFloor} from './market.mjs';
 import {catalog, portals, feeFor, inspect, recheck, sleep, offersFor} from './portals.mjs';
 import {crossForCollection,decodeBid,leadMessage,collectionKey} from './cross-market.mjs';
 import {externalSources} from './external-sources.mjs';
 import {parseForwardedQuote,readChatPost} from './chat-feed.mjs';
 import {demoApi} from './demo.mjs';
 import {pair, personalBot, signalButtons} from './telegram.mjs';
+import {spreadStats} from './stats.mjs';
+import {eventGiftKey, giftNotifications} from './gift-history.mjs';
+import {scanControl} from './scan-control.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -71,12 +74,14 @@ async function main() {
   const demo = mode === 'demo';
   // The example stays reproducible after the operator customises the real filters.
   const raw = JSON.parse(readFileSync(join(root,'settings.json'),'utf8').replace(/^\uFEFF/,''));
-  const cfg = settings(demo ? {...raw, collections:[], maxBuyGram:null, minProfitGram:'0',minReturnPercent:'0',extraCostGram:'0'} : raw);
+  const cfg = settings(demo ? {...raw, collections:[], maxBuyGram:null, minProfitGram:'0',minProfitRub:'0',minReturnPercent:'0',extraCostGram:'0'} : raw);
   const api = demo ? demoApi : portals(process.env.GIFT_PORTALS_KEY);
   const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
+  const notices = giftNotifications(record);
   const external = externalSources();
   if (!demo) {
     for await (const e of history()) {
+      if (mode === 'watch') notices.restore(e);
       if (Date.now()-e.at > 86400000) continue;
       if (e.type === 'signal') { recent.set(e.code,e); pending.set(e.code,e); if (e.notify) outbox.set(e.code,e); }
       if (e.type === 'paper' || e.type === 'missed') pending.delete(e.code);
@@ -86,17 +91,18 @@ async function main() {
     }
   }
   let cat, refreshed = 0;
-  async function refreshCatalog() {
+  const guardedApi=allowed=>(...args)=>allowed()?api(...args):Promise.reject(Object.assign(Error('Поиск остановлен.'),{paused:true}));
+  async function refreshCatalog(allowed=()=>true) {
     if (!cat || Date.now()-refreshed >= 60000) {
-      cat = await catalog(api);
+      cat = await catalog(guardedApi(allowed));
       refreshed = Date.now();
     }
   }
-  async function freshFor(event) {
-    await refreshCatalog();
+  async function freshFor(event,allowed=()=>true) {
+    await refreshCatalog(allowed);
     const c = cat.data.collections.find(c => c.id === event.signal.collectionId);
     if (!c) return null;
-    return recheck(api,event.signal,cfg,feeFor(c,cat.fee));
+    return recheck(guardedApi(allowed),event.signal,cfg,feeFor(c,cat.fee),cat.rates);
   }
   async function manual(id) {
     const e = recent.get(id);
@@ -110,6 +116,17 @@ async function main() {
   if (mode === 'check') { console.log((await manual(code)).text); return; }
   const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir) : null;
   let running = true;
+  const scanning=mode==='watch'?scanControl(dir):{enabled:true,revision:0};
+  let inFlightAlert=Promise.resolve(), lastScanError='';
+  const sendNotice=(key,text,buttons,allowed)=>{
+    const job=inFlightAlert.then(()=>allowed()?notices.send(key,()=>bot.send(text,buttons)):false);
+    inFlightAlert=job.catch(()=>{});
+    return job;
+  };
+  const controls={
+    async start(){scanning.set(true);lastScanError='';console.log('Управление · поиск запущен.');},
+    async stop(){scanning.set(false);external.pause();await inFlightAlert;console.log('Управление · поиск остановлен; Telegram остаётся на связи.');},
+  };
   process.once('SIGINT',() => { running=false; });
   let lastScan = null;
   const status = () => {
@@ -117,9 +134,11 @@ async function main() {
       ? 'Последняя проверка коллекции ' + lastScan.name + ' была ' + Math.floor((Date.now()-lastScan.at)/1000) + ' с назад.'
       : 'Ожидаю первую завершённую проверку рынка после запуска.';
     const cap = cfg.cap === null ? 'Любая цена покупки.' : 'Лимит покупки '+raw.maxBuyGram+' GRAM.';
-    const threshold = cfg.min===0n && cfg.roi===0n ? 'Любой плюс после комиссии.' :
-      'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
-    return 'Сканер Portals запущен.\n'+latest+'\n'+cap+' '+threshold+'\n'+external.status();
+    const threshold = cfg.minRub>0n ? 'Минимальный расчётный результат после учтённых расходов — '+display(cfg.minRub)+' ₽. Сделки ниже порога пропускаю.' :
+      cfg.min===0n && cfg.roi===0n ? 'Любой плюс после комиссии.' :
+      cfg.min===0n && cfg.roi===0n ? 'Подходит любая положительная прибыль после учтённых расходов.' : 'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
+    return (scanning.enabled?'Сканер Portals запущен.':'Поиск остановлен. Обработчик Telegram на связи.')+'\n'+latest+
+      (lastScanError?'\nПоследняя ошибка: '+lastScanError:'')+'\n'+cap+' '+threshold+'\n'+external.status();
   };
   async function liveBid(payload) {
     const ids=decodeBid(payload);
@@ -150,20 +169,31 @@ async function main() {
     if (!e || Date.now()-e.at>=86400000) return 'Расчёт старше суток или отсутствует в журнале.';
     return 'Расчёт на момент сигнала\n'+e.text;
   }
-  if (bot) void bot.listen(manual,() => running,status,liveBid,importPost,details);
-  async function reportLeads(c,result,visit) {
+  if (bot) void bot.listen(manual,() => running,status,liveBid,importPost,details,
+    () => spreadStats(history(),cat?.rates),controls);
+  async function reportLeads(c,result,visit,allowed) {
+    if(!allowed())return;
     const quotes=await external.forCollection(c.name);
-    const pairs=await crossForCollection({api:c.id?api:null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates:cat.rates,
-      botName:bot?.username,round:visit});
+    if(!allowed())return;
+    const rates=cat.rates;
+    const pairs=await crossForCollection({api:c.id?guardedApi(allowed):null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates,
+      botName:bot?.username,round:visit,currentFeed:external.checker()});
     for (const match of pairs) {
+      if(!allowed())return;
       const {ask,bid}=match;
-      const code=createHash('sha256').update([ask.url,bid.id||bid.url,ask.price,bid.price,match.currency].join('|')).digest('hex').slice(0,20);
+      const code=createHash('sha256').update([ask.url,bid.feed==='swift'?bid.venue+'/'+bid.id:bid.id||bid.url,ask.price,bid.price,match.currency].join('|')).digest('hex').slice(0,20);
       if (Date.now()-(leadTimes.get(code)?.at||0)<600000) continue;
-      const text=leadMessage(match,cat.rates);
-      if (bot) await bot.send(shortSignal(ask.collection,ask.number,ask,bid,match.room,match.currency,cat.rates,true),
-        signalButtons(ask.url,{buyerUrl:bid.url,collectionId:bid.source==='Portals'?c.id:null}));
+      const text=leadMessage(match,rates);
       leadTimes.set(code,{at:Date.now(),text});
-      record('lead',{code,text,askUrl:ask.url,bidUrl:bid.url,currency:match.currency,room:match.room});
+      const event=record('lead',{code,text,askUrl:ask.url,bidUrl:bid.url,collection:ask.collection,number:ask.number,
+        currency:match.currency,room:match.room,rates,notify:!!bot});
+      if (bot) {
+        try {
+          await sendNotice(eventGiftKey(event),
+            shortSignal(ask.collection,ask.number,ask,bid,match.room,match.currency,rates,true),
+            signalButtons(ask.url,{buyerUrl:bid.url,buyerLabel:bid.button,collectionId:bid.source==='Portals'?c.id:null}),allowed);
+        } catch (err) { console.error('Уведомление о внешней связке: '+err.message); }
+      }
       console.log(text);
     }
     for (const [code,e] of leadTimes) if (Date.now()-e.at>86400000) leadTimes.delete(code);
@@ -171,14 +201,15 @@ async function main() {
   const skip = s => [...recent.values()].some(e => Date.now()-e.at < 600000 &&
     ((e.signal.giftId === s.giftId && e.signal.ask === s.ask && e.signal.bid === s.bid) ||
      (e.signal.offerId === s.offerId && e.signal.bid === s.bid && units(e.signal.profit) >= units(s.profit))));
-  async function followUp() {
+  async function followUp(allowed) {
     for (const [id,e] of pending) {
+      if(!allowed())return;
       const age = (Date.now()-e.at)/1000, delay = e.delay ?? cfg.paperCheckSeconds;
       if (age < delay) continue;
       if (age > delay + 120) {
         record('missed',{code:id,elapsedSeconds:Math.round(age)});
       } else {
-        const fresh = await freshFor(e);
+        const fresh = await freshFor(e,allowed);
         const elapsedSeconds = Math.round((Date.now()-e.at)/1000);
         if (elapsedSeconds > delay+120) record('missed',{code:id,elapsedSeconds});
         else record('paper',{code:id,elapsedSeconds,status:compare(e.signal,fresh),signal:fresh});
@@ -186,14 +217,20 @@ async function main() {
       pending.delete(id);
     }
     for (const [id,e] of outbox) {
+      if(!allowed())return;
       if (!bot || Date.now()-e.at > 60000) { outbox.delete(id); continue; }
       try {
         const s=e.signal;
+        const rates=e.rates ?? cat.rates;
+        if(!meetsRubleFloor(s.profit,'GRAM',rates,cfg.minRub)){outbox.delete(id);continue;}
         const ask={source:'Portals',currency:'GRAM',price:s.ask};
         const bid={source:'Portals',currency:'GRAM',price:s.bid};
-        await bot.send(shortSignal(s.name||'Подарок',s.number,ask,bid,s.profit,'GRAM',e.rates ?? cat.rates),
-          signalButtons(giftLink(s),{collectionId:s.collectionId}));
-        record('sent',{code:id}); outbox.delete(id);
+        const key=e.giftKey || eventGiftKey(e);
+        const delivered=await sendNotice(key,
+          shortSignal(s.name||'Подарок',s.number,ask,bid,s.profit,'GRAM',rates),
+          signalButtons(giftLink(s),{collectionId:s.collectionId}),allowed);
+        if (delivered) record('sent',{code:id,giftKey:key});
+        outbox.delete(id);
       } catch (err) { console.error('Уведомление пока не доставлено. ' + err.message); break; }
     }
     for (const [id,e] of recent) if (Date.now()-e.at > 86400000) recent.delete(id);
@@ -204,9 +241,14 @@ async function main() {
   const visits = new Map();
   try {
     do {
+      if(!scanning.enabled){await sleep(250);continue;}
+      const revision=scanning.revision;
+      const allowed=()=>running && scanning.enabled && scanning.revision===revision;
       try {
-        await refreshCatalog();
+        await refreshCatalog(allowed);
+        if(!allowed())continue;
         if (!demo) await external.refresh(new Set(cat.data.collections.map(c=>collectionKey(c.name))));
+        if(!allowed())continue;
         let chosen = collectionsForScan(cat.data,cfg,visits);
         if (!demo && !cfg.collections.length && external.pendingNames.size) {
           const byName=new Map(cat.data.collections.map(c=>[collectionKey(c.name),c]));
@@ -215,11 +257,12 @@ async function main() {
         }
         if (!chosen.length) throw Error('Portals не вернул доступных коллекций с заявками.');
         for (const c of chosen) {
-          if (!running) break;
+          if (!allowed()) break;
           external.pendingNames.delete(collectionKey(c.name));
-          if (mode === 'watch') await followUp();
+          if (mode === 'watch') await followUp(allowed);
+          if(!allowed())break;
           if (!c.id) {
-            try { await reportLeads(c,{bids:[]},0); }
+            try { await reportLeads(c,{bids:[]},0,allowed); }
             catch (err) { console.error(c.name+' · ошибка поиска внешних предложений: '+err.message); }
             continue;
           }
@@ -228,11 +271,14 @@ async function main() {
           visit.round = round;
           visits.set(c.id,visit);
           try {
-            result = await inspect(api,c,cfg,feeFor(c,cat.fee),visit.scans,skip);
+            result = await inspect(guardedApi(allowed),c,cfg,feeFor(c,cat.fee),visit.scans,skip,cat.rates);
+            if(!allowed())break;
             lastScan = {name:c.name,at:Date.now()};
+            lastScanError='';
             visit.scans++;
           }
           catch (err) {
+            if(!allowed())break;
             if (mode !== 'watch' || err.fatal) throw err;
             console.error(c.name + ' · данные не проверены: ' + err.message);
             continue;
@@ -244,25 +290,29 @@ async function main() {
             console.log(signalText(s,cat.rates));
             if (!demo) {
               const code = signalId(s);
-              const e = record('signal',{code,signal:s,rates:cat.rates,delay:cfg.paperCheckSeconds,notify:!!bot});
+              const giftKey=eventGiftKey({type:'signal',collection:c.name,signal:s});
+              const e = record('signal',{code,signal:s,collection:c.name,giftKey,rates:cat.rates,delay:cfg.paperCheckSeconds,notify:!!bot});
               recent.set(code,e); pending.set(code,e);
               console.log('Лот: ' + giftLink(s) + '\nПродажа: ' + marketLink + ' → Мои подарки → Quick Sale. Проверка: .\\start.cmd check ' + code);
               if (bot) outbox.set(code,e);
-              if (mode === 'watch') await followUp();
+              if (mode === 'watch') await followUp(allowed);
             }
           }
           if (!demo) {
-            try { await reportLeads(c,result,visit.scans-1); }
+            try { await reportLeads(c,result,visit.scans-1,allowed); }
             catch (err) { console.error(c.name+' · внешние предложения не проверены: '+err.message); }
           }
         }
         round++;
       } catch (e) {
-        if (mode !== 'watch' || e.fatal) throw e;
+        if(!allowed())continue;
+        if (mode !== 'watch') throw e;
+        lastScanError=e.message;
+        if(e.fatal) await controls.stop();
         console.error('Сканирование прервано: ' + e.message + ' Повтор после паузы.');
       }
-      if (mode === 'watch' && running) await sleep(cfg.pauseBetweenCyclesSeconds*1000);
+      if (mode === 'watch' && allowed()) await sleep(cfg.pauseBetweenCyclesSeconds*1000);
     } while (mode === 'watch' && running);
-  } finally { running=false; }
+  } finally { running=false;external.close(); }
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });

@@ -3,6 +3,7 @@
   "autoCollectionCount": 3,
   "maxBuyGram": null,
   "minProfitGram": "0",
+  "minProfitRub": "0",
   "minReturnPercent": "0",
   "extraCostGram": "0",
   "minOfferSeconds": 0,

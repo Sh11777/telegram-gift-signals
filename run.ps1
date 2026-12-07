@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('menu','demo','setup','once','watch','check','report','telegram')][string]$Mode = 'menu',
+    [ValidateSet('menu','demo','setup','once','watch','check','report','telegram','swift','groups')][string]$Mode = 'menu',
     [string]$Code
 )
 $ErrorActionPreference = 'Stop'
@@ -52,9 +52,10 @@ function Get-NodeRuntime {
 try {
     if ($Mode -eq 'menu') {
         Write-Host "1. Демо без ключей`n2. Сохранить ключ Portals`n3. Проверить живой рынок один раз`n4. Запустить наблюдение`n5. Подключить личный Telegram`n6. Отчёт"
-        $modes = @{'1'='demo';'2'='setup';'3'='once';'4'='watch';'5'='telegram';'6'='report'}
+        Write-Host "7. Подключить Swift (ключ партнёра)`n8. Подключить три торговых чата"
+        $modes = @{'1'='demo';'2'='setup';'3'='once';'4'='watch';'5'='telegram';'6'='report';'7'='swift';'8'='groups'}
         $choice = Read-Host 'Введи номер'
-        if (!$modes.ContainsKey($choice)) { throw 'Выбери номер от 1 до 6.' }
+        if (!$modes.ContainsKey($choice)) { throw 'Выбери номер от 1 до 8.' }
         $Mode = $modes[$choice]
     }
     if ($Mode -eq 'setup') {
@@ -64,7 +65,34 @@ try {
         Write-Host 'Ключ сохранён для текущего пользователя Windows. Следующая команда: .\start.cmd once'
         exit 0
     }
+    if ($Mode -eq 'swift') {
+        $key = Read-Host 'Вставь партнёрский ключ Swift Gifts (ввод скрыт)' -AsSecureString
+        if ($key.Length -lt 1) { throw 'Введён пустой ключ.' }
+        Save-LocalSecret 'swift.dpapi' $key
+        Write-Host 'Ключ сохранён. Источник включится при следующем запуске сканера.'
+        exit 0
+    }
     $nodeBin = Get-NodeRuntime
+    if ($Mode -eq 'groups' -or ($Mode -in @('once','watch') -and (Test-Path -LiteralPath (Join-Path $stateDir 'groups.dpapi')))) {
+        $bundled = Join-Path (Split-Path (Split-Path (Split-Path $nodeBin))) 'python/python.exe'
+        if (Test-Path -LiteralPath $bundled) { $env:GIFT_GROUP_PYTHON = $bundled }
+        elseif (!$env:GIFT_GROUP_PYTHON) { $env:GIFT_GROUP_PYTHON = (Get-Command python.exe -ErrorAction Stop).Source }
+        if ($Mode -eq 'groups') {
+            $libraries = Join-Path $stateDir 'group-libs'
+            if (!(Test-Path -LiteralPath (Join-Path $libraries 'Telethon-1.46.0.dist-info/METADATA'))) {
+                & $env:GIFT_GROUP_PYTHON -m pip install --disable-pip-version-check --target $libraries 'Telethon==1.46.0'
+                if ($LASTEXITCODE) { throw 'Не удалось подготовить Telethon для локального чтения групп.' }
+            }
+            & $env:GIFT_GROUP_PYTHON (Join-Path $rootDir 'group-reader.py') setup
+            if ($LASTEXITCODE) { throw 'Привязка Telegram для чтения групп не завершена.' }
+            Write-Host 'Сеанс сохранён. Чаты включатся при следующем запуске сканера.'
+            exit 0
+        }
+        $env:GIFT_GROUP_SESSION = Reveal-ForProcess (Read-LocalSecret 'groups.dpapi')
+    }
+    if ($Mode -in @('once','watch') -and !$env:GIFT_SWIFT_KEY) {
+        $env:GIFT_SWIFT_KEY = Reveal-ForProcess (Read-LocalSecret 'swift.dpapi')
+    }
     if ($Mode -in @('once','watch','check') -and !$env:GIFT_PORTALS_KEY) {
         $env:GIFT_PORTALS_KEY = Reveal-ForProcess (Read-LocalSecret 'portals.dpapi')
     }
@@ -79,6 +107,10 @@ try {
         $mutex = New-Object Threading.Mutex($false,$mutexName)
         try { $locked = $mutex.WaitOne(0) } catch [Threading.AbandonedMutexException] { $locked = $true }
         if (!$locked) { throw 'Сканер или привязка уже запущены. Сначала останови их через Ctrl+C.' }
+        if ($Mode -eq 'watch') {
+            [void][IO.Directory]::CreateDirectory($stateDir)
+            $watchLock=[IO.File]::Open((Join-Path $stateDir 'watch.lock'),'OpenOrCreate','ReadWrite','None')
+        }
     }
     $nodeArgs = @((Join-Path $rootDir 'scanner.mjs'), $Mode)
     if ($Mode -eq 'check') {
@@ -93,7 +125,8 @@ try {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1
 } finally {
+    if ($watchLock) { $watchLock.Dispose() }
     if ($locked) { $mutex.ReleaseMutex() }
     if ($mutex) { $mutex.Dispose() }
-    Remove-Item Env:GIFT_PORTALS_KEY,Env:GIFT_TELEGRAM_TOKEN -ErrorAction SilentlyContinue
+    Remove-Item Env:GIFT_PORTALS_KEY,Env:GIFT_TELEGRAM_TOKEN,Env:GIFT_GROUP_SESSION,Env:GIFT_SWIFT_KEY -ErrorAction SilentlyContinue
 }

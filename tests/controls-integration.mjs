@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtempSync,writeFileSync,appendFileSync,readFileSync,existsSync} from 'node:fs';
+import {join,dirname} from 'node:path';
+import {tmpdir} from 'node:os';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {setTimeout as wait} from 'node:timers/promises';
+const here=dirname(fileURLToPath(import.meta.url)),root=dirname(here),dir=mkdtempSync(join(tmpdir(),'gift-controls-'));
+writeFileSync(join(dir,'telegram.json'),JSON.stringify({bot:1234,chat:9876,username:'demo_fake_bot'}));
+const rows=name=>existsSync(join(dir,name))?readFileSync(join(dir,name),'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[];
+const messages=()=>rows('tg-messages.jsonl');
+let id=100;
+const send=(text,owner=9876,chat=owner,type='private')=>appendFileSync(join(dir,'commands.jsonl'),JSON.stringify({update_id:++id,message:{chat:{type,id:chat},from:{id:owner},text}})+'\n');
+async function until(test,label,timeout=30000){const end=Date.now()+timeout;while(Date.now()<end){if(test())return;await wait(50);}throw Error('Timeout: '+label);}
+function start(){
+  const child=spawn(process.execPath,['--import',pathToFileURL(join(here,'controls-fixture.mjs')).href,join(root,'scanner.mjs'),'watch'],
+    {env:{...process.env,GIFT_DATA_DIR:dir,GIFT_PORTALS_KEY:'fixture',GIFT_TELEGRAM_TOKEN:'1234:mocked_local_test_token',GIFT_SWIFT_KEY:'',GIFT_GROUP_SESSION:''}});
+  let log='';for(const stream of [child.stdout,child.stderr]){stream.setEncoding('utf8');stream.on('data',s=>log+=s);}
+  return {child,log:()=>log,done:new Promise(resolve=>child.on('close',resolve))};
+}
+let watch=start();
+try {
+  await until(()=>messages().some(m=>m.text.startsWith('Управление поиском готово.')),'keyboard delivered');
+  assert.equal(rows('market-requests.jsonl').length,0,'idle listener must not scan');
+  send('▶️ Запустить',1111);send('/start',9876,7777,'group');send('/start@different_bot');send('ℹ️ Статус');
+  await until(()=>messages().some(m=>m.text.startsWith('Поиск остановлен. Обработчик')),'status while idle');
+  assert.equal(rows('market-requests.jsonl').length,0,'foreign users/groups must not start scanning');
+  send('▶️ Запустить');
+  await until(()=>existsSync(join(dir,'request-pending')),'first request');
+  send('⏹ Остановить');
+  await until(()=>messages().some(m=>m.text.startsWith('Поиск остановлен. Бот остаётся')),'stop during request');
+  await wait(1800);
+  assert.equal(rows('market-requests.jsonl').length,1,'in-flight catalog may finish; next requests must not begin');
+  assert.equal(messages().filter(m=>m.text.includes('\nКупить · ')).length,0,'no alerts after stop');
+  send('▶️ Запустить');send('▶️ Запустить');
+  await until(()=>messages().some(m=>m.text.includes('Прибыль после комиссии')),'resumed scanner sends alerts',40000);
+  send('/stop@demo_fake_bot');
+  await until(()=>messages().filter(m=>m.text.startsWith('Поиск остановлен. Бот остаётся')).length===2,'second stop');
+  const alerts=messages().filter(m=>m.text.includes('\nКупить · ')).length;
+  send('📊 Статистика');send('ℹ️ Статус');
+  await until(()=>messages().some(m=>m.text.startsWith('📊 Статистика')),'statistics while stopped');
+  await wait(1200);
+  assert.equal(messages().filter(m=>m.text.includes('\nКупить · ')).length,alerts);
+  assert.equal(JSON.parse(readFileSync(join(dir,'scan-control.json'))).enabled,false);
+  assert.ok(messages().every(m=>m.chat_id===9876));
+  watch.child.kill();await watch.done;
+  writeFileSync(join(dir,'commands.jsonl'),'');
+  const requestCount=rows('market-requests.jsonl').length;
+  watch=start();send('ℹ️ Статус');
+  const before=messages().length;
+  await until(()=>messages().length>before,'reply after restart');
+  await wait(800);
+  assert.equal(rows('market-requests.jsonl').length,requestCount,'pause survives process restart');
+  assert.ok(messages().at(-1).text.startsWith('Поиск остановлен. Обработчик'));
+  console.log('OK: idle listener, owner-only controls, start/stop buttons, stop during request, resume, duplicate start, paused stats, persisted pause.');
+} catch(e){console.error(watch.log());throw e;}
+finally {watch.child.kill();await watch.done;}

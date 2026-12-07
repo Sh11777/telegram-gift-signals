@@ -7,7 +7,7 @@ import {demoApi} from './demo.mjs';
 import {signalButtons} from './telegram.mjs';
 import {catalog,offersFor} from './portals.mjs';
 
-const cfg=settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))));
+const cfg=settings({...JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))),minProfitRub:'0'});
 const now=Date.now();
 test('Для покупателя из чата кнопка ведёт на исходное объявление',()=>{
   const post='https://t.me/buyer/45';

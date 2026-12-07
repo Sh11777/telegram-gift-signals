@@ -5,7 +5,7 @@ import {activeOffers, baseFee, collectionsForScan, display, evaluate, queriesFor
 import {catalog, feeFor, inspect, portals, recheck} from './portals.mjs';
 import {demoApi} from './demo.mjs';
 
-const cfg = settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))));
+const cfg = settings({...JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))),minProfitRub:'0'});
 const sampleCfg = {...cfg,cap:units('25'),min:units('0.5'),extra:0n,roi:units('2'),minOfferSeconds:20};
 const {data, fee} = await catalog(demoApi);
 const c = data.collections[0];

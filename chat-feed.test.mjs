@@ -66,3 +66,22 @@ test('Пересылка допускает только публичное со
   assert.equal(parseForwardedQuote({...message,forward_origin:{...origin,chat:{id:1234}}},now),null);
   assert.equal(parseForwardedQuote({...message,forward_origin:{...origin,date:(seen-86400000)/1000}},now),null);
 });
+
+test('gyaruNFT reads both directions and keeps the original actionable post for a recheck',async()=>{
+  const searchTerms=new Set();
+  const request=async url=>{
+    const u=new URL(url),term=u.searchParams.get('q');
+    let rows='';
+    if (u.pathname.toLowerCase()==='/s/gyarunft') {
+      searchTerms.add(term);
+      if (term==='куплю') rows=post('gyaruNFT','21','Куплю любой Toy Bear за 12 TON');
+      if (term==='продам') rows=post('gyaruNFT','22','Продам за 950 руб<br/>'+item);
+    }
+    if (u.pathname==='/gyaruNFT/22') rows=post('gyaruNFT','22','Продано<br/>'+item);
+    return new Response('<section class="tgme_channel_history">'+rows+'</section>');
+  };
+  const rows=await readChatQuotes(request,{now});
+  assert.deepEqual([...searchTerms].sort(),['куплю','продам']);
+  assert.deepEqual(rows.map(q=>[q.side,q.price]),[['ask','950'],['bid','12']]);
+  assert.equal(await readChatPost(rows[0].url,request,now),null);
+});

@@ -1,4 +1,4 @@
-import {activeOffers, baseFee, evaluate, queriesFor, units} from './market.mjs';
+import {activeOffers, baseFee, evaluate, queriesFor, units, meetsRubleFloor} from './market.mjs';
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const collectionLink = id => 'https://t.me/portals/market?startapp=collection-'+id;
 export function portals(key, request = fetch, gap = 1100) {
@@ -46,32 +46,33 @@ async function lots(api, query) {
   if (!Array.isArray(raw.results)) throw Error('Portals: неизвестный формат выдачи лотов.');
   return raw.results;
 }
-export async function inspect(api, c, cfg, fee, round, skip = () => false) {
+export async function inspect(api, c, cfg, fee, round, skip = () => false, rates = {}) {
   const offers = await offersFor(api,c.id,cfg);
   const found = new Map();
   const queries = queriesFor(offers,c.id,cfg,fee,round);
   for (const query of queries) {
     for (const gift of await lots(api,query)) {
       const signal = evaluate(gift,offers,fee,cfg,Date.now());
-      if (signal && !skip(signal)) found.set(gift.id,signal);
+      if (signal && meetsRubleFloor(signal.profit,'GRAM',rates,cfg.minRub) && !skip(signal)) found.set(gift.id,signal);
     }
   }
   const candidates = [...found.values()].sort((a,b) => units(a.profit) > units(b.profit) ? -1 : units(a.profit) < units(b.profit) ? 1 : 0);
   // One alert per collection per pass: competing gifts can consume the same bid.
   for (const candidate of candidates.slice(0,3)) {
-    const fresh = await recheck(api,candidate,cfg,fee);
+    const fresh = await recheck(api,candidate,cfg,fee,rates);
     if (fresh && !skip(fresh)) return {signal:fresh, offers:offers.length, scopes:queries.length, bids:offers};
   }
   return {signal:null, offers:offers.length, scopes:queries.length, bids:offers};
 }
-export async function recheck(api, previous, cfg, fee) {
+export async function recheck(api, previous, cfg, fee, rates = {}) {
   const started = Date.now();
   const gifts = await lots(api,{ids:previous.giftId, collection_id:previous.collectionId, status:'listed', is_owned:'false', limit:'1'});
   const gift = gifts.find(g => g.id === previous.giftId && g.collection_id === previous.collectionId);
   if (!gift) return null;
   const offers = await offersFor(api,previous.collectionId,cfg);
   if (Date.now() - started > 12000) throw Error('Проверка двух цен заняла больше 12 секунд. Нужен свежий снимок рынка.');
-  return evaluate(gift,offers,fee,cfg,Date.now(),previous.offerId);
+  const signal=evaluate(gift,offers,fee,cfg,Date.now(),previous.offerId);
+  return signal && meetsRubleFloor(signal.profit,'GRAM',rates,cfg.minRub)?signal:null;
 }
 export function feeFor(collection, marketFee) {
   return collection.zero_commission === true ? 0n : marketFee;

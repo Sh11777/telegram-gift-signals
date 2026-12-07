@@ -1,4 +1,4 @@
-import {display, netAfterFee, units, uuid, ratePerGram as rate, rubleSummary} from './market.mjs';
+import {display, netAfterFee, units, uuid, ratePerGram as rate, rubleSummary, meetsRubleFloor} from './market.mjs';
 import {offersFor,collectionLink} from './portals.mjs';
 import {readFragmentGift} from './public-market.mjs';
 import {readChatPost} from './chat-feed.mjs';
@@ -49,6 +49,7 @@ export function compareQuotes(ask,bid,cfg,rates = {},now = Date.now(),allowMissi
   const left = netBid - price - cfg.extra - exitFee;
   if (left <= 0n) return null;
   const currency = convert ? 'GRAM' : native(ask.currency);
+  if(!meetsRubleFloor(display(left),currency,rates,cfg.minRub))return null;
   if ((currency==='GRAM' && ((cfg.cap!=null && price>cfg.cap) || left<cfg.min)) ||
       left*100n*one < (price+cfg.extra)*cfg.roi) return null;
   const fx = [...new Set([ask.currency,bid.currency])].filter(c => convert && native(c) !== 'GRAM')
@@ -107,9 +108,9 @@ async function listingsForBuyers(api,c,bids,cfg) {
   return [...found.values()];
 }
 
-export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botName,round=0,details=readFragmentGift,post=readChatPost}) {
+export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botName,round=0,details=readFragmentGift,post=readChatPost,currentFeed}) {
   const local = [...new Map(quotes.filter(q => collectionKey(q.collection) === collectionKey(c.name) &&
-    live(q,Date.now())).map(q=>[q.side+'|'+q.url,q])).values()];
+    live(q,Date.now())).map(q=>[[q.side,q.source,q.id||q.url].join('|'),q])).values()];
   if (!local.length) return [];
   const bids = local.filter(q => q.side==='bid');
   const asks = local.filter(q => q.side==='ask');
@@ -144,18 +145,26 @@ export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botN
     }
   }
   const checkedPosts=new Map(), ready=[];
-  async function current(q) {
+  async function current(q,other) {
+    if(other.feed && q.source==='Portals' && q.side==='ask') {
+      const data=await api('nfts/search',{ids:q.id,collection_id:c.id,status:'listed',is_owned:'false',limit:'1'});
+      const g=data.results.find(g=>g.id===q.id);
+      return g?portalAsk(c,g):null;
+    }
+    if(other.feed && q.source.startsWith('Bubble')) return currentFeed ? currentFeed(q) : null;
+    if(q.feed) return currentFeed ? currentFeed(q) : null;
     if (!q.source.startsWith('Telegram @')) return q;
     if (!checkedPosts.has(q.url)) checkedPosts.set(q.url,post(q.url));
     return checkedPosts.get(q.url);
   }
   for (const pair of best.values()) {
     try {
-      const [a,b]=await Promise.all([current(pair.ask),current(pair.bid)]);
+      const [initial,b]=await Promise.all([current(pair.ask,pair.bid),current(pair.bid,pair.ask)]);
+      const a=initial?.feed==='see'?await currentFeed(initial):initial;
       if (!a || !b) continue;
       const fresh=compareQuotes(a,b,cfg,rates);
       if (fresh) ready.push(fresh);
-    } catch (e) { console.error('Telegram · повторное чтение объявления: '+e.message); }
+    } catch (e) { console.error('Повторная проверка внешнего предложения: '+e.message); }
   }
   ready.sort((a,b)=>a.currency.localeCompare(b.currency) ||
     (units(a.room)>units(b.room)?-1:units(a.room)<units(b.room)?1:0));
@@ -173,6 +182,7 @@ export function leadMessage(m,rates) {
   const instructions = ['Подтвердить актуальность заявки, способ передачи, сроки и оставшиеся сборы у обеих сторон.'];
   if (ask.source.startsWith('Bubble')) instructions.push('Bubble показывает плату за ранний вывод в приложении. Для сделки сейчас сверь её и итоговую цену покупки с указанным остатком.');
   if (ask.source==='Fragment') instructions.push('Проверить сеть, доступность и стоимость переноса подарка с Fragment.');
+  if (ask.feed==='getgems-onchain' && bid.source==='Portals') instructions.push('Проверить перевод NFT через Fragment в Telegram, возможность сразу отправить подарок в Portals и стоимость обоих переводов.');
   if (ask.source==='Portals') instructions.push('В расчёт включён вывод подарка из Portals в Telegram за 0,35 GRAM.');
   const observed = q => new Date(q.seenAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const terms=Object.entries(bid.traits).map(([k,v])=>k+' = '+[].concat(v).join(' / ')).join(', ');
