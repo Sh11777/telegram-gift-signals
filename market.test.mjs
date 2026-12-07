@@ -10,6 +10,19 @@ const sampleCfg = {...cfg,cap:units('25'),min:units('0.5'),extra:0n,roi:units('2
 const {data, fee} = await catalog(demoApi);
 const c = data.collections[0];
 const dataPath = 'collection-offers/' + c.id + '/all';
+test('Portals honours a depleted window and 429 Retry-After for all queued calls',async()=>{
+  let time=0;
+  const calls=[];
+  const api=portals('fixture',async()=>{
+    calls.push(time);
+    if(calls.length===1)return Response.json({},{headers:{'X-RateLimit-Remaining':'0','X-RateLimit-Reset':'2'}});
+    if(calls.length===2)return new Response('',{status:429,headers:{'Retry-After':'4'}});
+    return Response.json({});
+  },1100,async ms=>{time+=ms;},()=>time);
+  await Promise.all([api('market/config'),api('nfts/search'),api('collection-offers/collections')]);
+  assert.equal(calls.length,4);
+  assert.ok(calls[1]>=2000 && calls[2]-calls[1]>=4000 && calls[3]-calls[2]>1100);
+});
 const original = (await demoApi(dataPath))[0].offers;
 const [gift, otherColor, locked] = (await demoApi('nfts/search')).results;
 const now = Date.now();

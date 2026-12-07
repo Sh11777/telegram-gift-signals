@@ -2,6 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readMarketQuotes,readFragmentCollection,readFragmentGift,readBubbleCollection} from './public-market.mjs';
 
+test('Fragment recovers once from a server error, respects cooldown and never retries access denials',async()=>{
+  let calls=0;
+  const request=async()=>++calls===1?new Response('',{status:500}):new Response('<div class="tm-no-found"></div>');
+  assert.deepEqual(await readFragmentCollection('Bear',request),[]);
+  assert.equal(calls,2);
+  let blocked=0;
+  const limit=async()=>{blocked++;return new Response('',{status:429,headers:{'Retry-After':'60'}});};
+  await assert.rejects(readFragmentCollection('Bear',limit),/429/);
+  await assert.rejects(readFragmentCollection('Frog',limit),/пауза/);
+  assert.equal(blocked,1);
+  await assert.rejects(readFragmentCollection('Bear',async()=>{blocked++;return new Response('',{status:403});}),/403/);
+  assert.equal(blocked,2);
+});
+
 const card = (slug, serial, price, status) => `<a href="/gift/${slug}?filter=sale" class="tm-grid-item">
   <span class="item-name">Jester&#39;s Hat</span><span class="item-num">&nbsp;#${serial}</span>
   <div class="tm-grid-item-value tm-value icon-before icon-ton">${price}</div>

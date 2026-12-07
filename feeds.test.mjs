@@ -11,6 +11,21 @@ import {settings} from './market.mjs';
 import {readFileSync} from 'node:fs';
 
 const now=Date.now(), name='Test Gift';
+test('Сначала проверяется лучшая разница после комиссии, все площадки одной коллекции проверяются вместе',async()=>{
+  const cfg=settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))));
+  const {data,fee}=await catalog(demoApi),c=data.collections[0],orders=await offersFor(demoApi,c.id,cfg);
+  const other={...c,name:'Toy Bear'};
+  const queue=liveCandidates();
+  queue.remember(c,orders,fee,now);
+  queue.remember(other,orders,fee,now);
+  const lot=(collection,venue,price,number)=>({side:'ask',source:venue,collection,venue,price,number,
+    url:'https://t.me/nft/TestGift-'+number,seenAt:now,expiresAt:now+90000,currency:'TON',traits:{backdrop:'Black'}});
+  const rows=[lot(c.name,'telegram','18',1),lot(other.name,'getgems','14',2),lot(other.name,'mrkt','13',3)];
+  const next=()=>queue.next(rows,cfg,{},()=>false,now);
+  assert.deepEqual(next().quotes,rows.slice(1));
+  assert.deepEqual(next().quotes,[rows[0]]);
+  assert.equal(next(),undefined);
+});
 const frame=(market,at=Date.now())=>({type:'event',market,event:'listing',at:new Date(at).toISOString(),
   gift:{title:name,slug:'TestGift',num:5,resellAmountTon:'1000000000'},price:{amount:1000000000,currency:'gram'}});
 test('Guest quotes stay separate across venues and never turn cancellations into purchases',()=>{

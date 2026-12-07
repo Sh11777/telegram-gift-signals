@@ -1,31 +1,42 @@
 import {activeOffers, baseFee, evaluate, queriesFor, units, meetsRubleFloor} from './market.mjs';
 export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 export const collectionLink = id => 'https://t.me/portals/market?startapp=collection-'+id;
-export function portals(key, request = fetch, gap = 1100) {
+export function portals(key, request = fetch, gap = 1100, wait=sleep, clock=Date.now) {
   if (!key) throw Error('Ключ Portals не настроен. Выполни start.cmd setup.');
   const headers = {Authorization: 'partners ' + key};
   let tail = Promise.resolve();
-  let next = 0;
+  let next = 0,penalty=0;
   async function get(path, params = {}) {
     const url = new URL('https://portal-market.com/partners/' + path);
     for (const [k,v] of Object.entries(params)) {
       for (const item of [].concat(v)) url.searchParams.append(k,item);
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-      await sleep(Math.max(0, next - Date.now()));
-      next = Date.now() + gap;
+      const delay=next-clock();
+      if(delay>30000)throw Error('Portals · пауза до сброса лимита запросов.');
+      await wait(Math.max(0,delay));
+      next = clock() + gap + penalty;
       let res;
       try { res = await request(url, {method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(12000)}); }
       catch { if (attempt < 2) { next += 1000 * (attempt+1); continue; } throw Error('Portals: сеть или тайм-аут.'); }
-      if (res.ok) return res.json();
+      const reset=Number(res.headers.get('X-RateLimit-Reset'));
+      if(res.headers.get('X-RateLimit-Remaining')==='0' && Number.isFinite(reset) && reset>0)
+        next=Math.max(next,clock()+Math.ceil(reset*1000)+80);
+      if (res.ok) {
+        penalty=Math.max(0,penalty-50);
+        return res.json();
+      }
       if (res.status === 401 || res.status === 403) {
         const code = (await res.json().catch(() => ({}))).code;
         throw Object.assign(Error('Portals: доступ отклонён (' + res.status + (typeof code === 'string' ? ' ' + code : '') +
           '). Проверь ключ и выбор бесплатного тарифа в Partner API.'), {fatal:true});
       }
       if (res.status === 429 || res.status >= 500) {
-        const seconds = Number(res.headers.get('Retry-After') || res.headers.get('X-RateLimit-Reset') || 0);
-        next = Math.max(next, Date.now() + 1000 * Math.max(attempt + 2, Number.isFinite(seconds) ? seconds : 0));
+        const hint=res.headers.get('Retry-After');
+        const seconds=Number.isFinite(Number(hint))?Number(hint):(Date.parse(hint)-clock())/1000;
+        if(res.status===429)penalty=Math.min(3000,penalty+400);
+        next=Math.max(next,clock()+Math.ceil(1000*Math.max(2**(attempt+1),
+          Number.isFinite(seconds)?seconds:0,Number.isFinite(reset)?reset:0))+100);
         if (attempt < 2) continue;
       }
       throw Error('Portals HTTP ' + res.status + ' при чтении ' + path);

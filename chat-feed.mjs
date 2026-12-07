@@ -1,5 +1,5 @@
 // Public Telegram excerpts only; replies and private messages are never fetched.
-const channels = ['nyamcatNFT', 'topicNFTcf', 'pixel_nft', 'NFTgifts_cf', 'TavernaMerchant', 'gyaruNFT'];
+const channels = ['nyamcatNFT', 'topicNFTcf', 'pixel_nft', 'NFTgifts_cf', 'TavernaMerchant', 'gyaruNFT', 'nftconfessionn'];
 const day = 24 * 60 * 60 * 1000;
 const publicPost = /^https:\/\/t\.me\/([A-Za-z][A-Za-z0-9_]{3,31})\/([1-9]\d{0,11})\/?$/i;
 const giftPattern = /(?<![\p{L}\d._\/@=?&%-])(?:https?:\/\/)?t\.me\/nft\/([A-Za-z][A-Za-z0-9]{1,60})-([1-9]\d{0,8})(?![\w/-])/giu;
@@ -140,8 +140,15 @@ function parsePage(html, channel, now) {
   return results;
 }
 
+const pausedUntil=new WeakMap();
 async function getPage(url, request) {
-  const response = await request(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(Date.now()<(pausedUntil.get(request)??0))throw Error('Telegram · пауза после ограничения запросов');
+  const response = await request(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(5000)});
+  if(response.status===429){
+    const retry=response.headers.get('Retry-After');
+    const ms=Number.isFinite(Number(retry))?Number(retry)*1000:Date.parse(retry)-Date.now();
+    pausedUntil.set(request,Date.now()+Math.max(90000,Number.isFinite(ms)?ms:0));
+  }
   if (!response.ok) throw Error('Telegram HTTP '+response.status);
   return response.text();
 }
@@ -157,19 +164,28 @@ export async function readChatPost(url, request=fetch, now=Date.now()) {
 export async function readChatQuotes(request=fetch, {now=Date.now(),onError=()=>{}}={}) {
   const result = new Map();
   let successes = 0;
-  for (const channel of channels) {
-    // The unfiltered page also catches fresh WTS, selling and «продаю» posts.
-    const terms = channel==='TavernaMerchant' ? [''] : ['продам','куплю',''];
-    for (const term of terms) {
-      try {
-        const url='https://t.me/s/'+channel+(term ? '?q='+encodeURIComponent(term) : '');
-        const html=await getPage(url,request);
-        if (!html.includes('tgme_channel_history')) throw Error('Telegram не вернул публичную ленту');
-        for (const quote of parsePage(html,channel,now)) result.set(quote.url.toLowerCase(),quote);
-        successes++;
-      } catch (error) { onError(channel,error); }
+  const deadline=Date.now()+18000;
+  const work=[...channels];
+  async function worker(){
+    while(work.length && Date.now()<deadline) {
+      const channel=work.shift();
+      // The unfiltered page also catches fresh WTS, selling and «продаю» posts.
+      const terms = channel==='TavernaMerchant' ? [''] : ['продам','куплю',''];
+      if(['nyamcatNFT','gyaruNFT','nftconfessionn'].includes(channel))
+        terms.push(['продаю','WTS','продажа'][Math.floor(now/90000)%3]);
+      for (const term of terms) {
+        if(Date.now()>=deadline || Date.now()<(pausedUntil.get(request)??0))return;
+        try {
+          const url='https://t.me/s/'+channel+(term ? '?q='+encodeURIComponent(term) : '');
+          const html=await getPage(url,request);
+          if (!html.includes('tgme_channel_history')) throw Error('Telegram не вернул публичную ленту');
+          for (const quote of parsePage(html,channel,now)) result.set(quote.url.toLowerCase(),quote);
+          successes++;
+        } catch (error) { onError(channel,error); }
+      }
     }
   }
+  await Promise.all([worker(),worker()]);
   if (!successes) throw Error('Публичные ленты объявлений Telegram недоступны.');
   return [...result.values()];
 }

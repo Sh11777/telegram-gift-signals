@@ -5,6 +5,7 @@ import {swiftMarket} from './swift.mjs';
 import {telegramMarket} from './telegram-market.mjs';
 import {groupReader} from './group-reader.mjs';
 import {getgemsOnchain} from './getgems-onchain.mjs';
+import {units} from './market.mjs';
 
 // Old bids only prioritize work. crossForCollection fetches live orders before emitting a match.
 export function liveCandidates() {
@@ -16,14 +17,29 @@ export function liveCandidates() {
     next(rows,cfg,rates,seen,now=Date.now()){
       for(const [key,b] of books) if(now-b.at>1800000)books.delete(key);
       for(const [key,end] of attempted) if(now>=end)attempted.delete(key);
+      const candidates=new Map();
       for(const q of rows){
         const b=books.get(collectionKey(q.collection));
         if(!b || q.expiresAt<=now || seen(q))continue;
         const id=[q.venue,q.url,q.seenAt,q.price].join('|');
         if(attempted.has(id))continue;
-        attempted.set(id,q.expiresAt);
-        if(b.bids.some(bid=>compareQuotes(q,{...bid,seenAt:now},cfg,rates,now)))return {c:b.c,bids:b.orders,quotes:[q]};
+        // Bids are sorted by amount. Only rank plausible pairs here, never alert from cache.
+        for(const bid of b.bids){
+          const pair=compareQuotes(q,{...bid,seenAt:now},cfg,rates,now);
+          if(!pair)continue;
+          const group=candidates.get(b)??{c:b.c,bids:b.orders,quotes:[],ids:[],best:0n};
+          group.quotes.push(q);
+          group.ids.push([id,q.expiresAt]);
+          const room=units(pair.room);
+          if(room>group.best)group.best=room;
+          candidates.set(b,group);
+          break;
+        }
       }
+      const top=[...candidates.values()].sort((x,y)=>Number(y.best-x.best))[0];
+      if(!top)return;
+      for(const [id,end] of top.ids)attempted.set(id,end);
+      return {c:top.c,bids:top.bids,quotes:top.quotes};
     },
     clear(){books.clear();attempted.clear();},
   };
@@ -49,7 +65,8 @@ export function externalSources() {
   const add = q => { if (Date.now()-q.seenAt<86400000) { submitted.set(q.url,q); notice(q); } };
   const live=liveCandidates();
   return {add,pendingNames,remember:live.remember,
-    candidate:(cfg,rates,seen)=>live.next(native.list(),cfg,rates,seen),
+    candidate:(cfg,rates,seen)=>live.next([...native.list(),...feeds.flatMap(f=>f.rows)
+      .filter(q=>q.feed==='getgems-onchain').map(q=>({...q,expiresAt:q.seenAt+90000}))],cfg,rates,seen),
     close(){native.close();groups.close();},pause(){native.close();groups.close();live.clear();next=0;},
     status() {
       return [...feeds.map(f=>f.name+' — '+(f.error?'ошибка чтения':!f.at?'ожидает чтения':f.rows.length+' котировок')),

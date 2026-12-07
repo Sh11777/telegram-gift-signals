@@ -17,12 +17,37 @@ function amount(text) {
   return /[1-9]/.test(decimal) ? decimal : null;
 }
 
+const cooldowns=new WeakMap();
 async function page(url, request, allowNotFound = false) {
-  const response = await request(url,{method:'GET', redirect:'error', signal:AbortSignal.timeout(10000),
-    headers:{Accept:'text/html','Accept-Language':'en','User-Agent':'GiftSignals/1.0'}});
-  if (allowNotFound && response.status === 404) return null;
-  if (!response.ok) throw Error(new URL(url).hostname + ' HTTP ' + response.status);
-  return response.text();
+  const host=new URL(url).hostname;
+  if(!cooldowns.has(request))cooldowns.set(request,new Map());
+  const until=cooldowns.get(request);
+  const deadline=Date.now()+12000;
+  for(let attempt=0;attempt<2;attempt++){
+    if(Date.now()<(until.get(host)??0))throw Error(host+' · пауза после ограничения запросов');
+    const left=deadline-Date.now();
+    if(left<=0)throw Error(host+' · истекло время проверки');
+    let response;
+    try {
+      response=await request(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(Math.min(left,6500)),
+        headers:{Accept:'text/html','Accept-Language':'en','User-Agent':'GiftSignals/1.0'}});
+      if(response.ok)return await response.text();
+    } catch(error) {
+      if(attempt || host!=='fragment.com')throw error;
+      response=null;
+    }
+    if(response){
+      if(allowNotFound && response.status===404)return null;
+      const retry=response.headers.get('Retry-After');
+      if(response.status===429 || (response.status===503 && retry)){
+        const ms=Number.isFinite(Number(retry))?Number(retry)*1000:Date.parse(retry)-Date.now();
+        until.set(host,Date.now()+Math.max(30000,Number.isFinite(ms)?ms:0));
+      }
+      if(attempt || host!=='fragment.com' || ![500,502,503,504].includes(response.status) || retry)
+        throw Error(host+' HTTP '+response.status);
+    }
+    await new Promise(resolve=>setTimeout(resolve,600));
+  }
 }
 
 function catalogQuotes(html, seenAt) {
