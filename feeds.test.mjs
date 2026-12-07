@@ -1,13 +1,54 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {swiftAsk,swiftBid,swiftMarket} from './swift.mjs';
-import {telegramListingBook} from './telegram-market.mjs';
+import {telegramListingBook,telegramMarket} from './telegram-market.mjs';
+import {liveCandidates} from './external-sources.mjs';
+import {demoApi} from './demo.mjs';
+import {catalog,offersFor} from './portals.mjs';
 import {groupQuote} from './group-reader.mjs';
 import {crossForCollection} from './cross-market.mjs';
 import {settings} from './market.mjs';
 import {readFileSync} from 'node:fs';
 
 const now=Date.now(), name='Test Gift';
+const frame=(market,at=Date.now())=>({type:'event',market,event:'listing',at:new Date(at).toISOString(),
+  gift:{title:name,slug:'TestGift',num:5,resellAmountTon:'1000000000'},price:{amount:1000000000,currency:'gram'}});
+test('Guest quotes stay separate across venues and never turn cancellations into purchases',()=>{
+  const b=telegramListingBook();
+  for(const m of ['mrkt','getgems','unknown'])b.update(frame(m,now),now);
+  const [a,g]=b.list(now);
+  assert.equal(b.list(now).length,2);assert.equal(a.price,'1');assert.equal(g.side,'ask');
+  b.update({...frame('mrkt',now),event:'sale'},now);b.update(frame('mrkt',now),now);
+  assert.equal(b.current(a,now),null);assert.equal(b.current(g,now),g);
+  b.update({...frame('getgems',now+1),event:'price',price:{amount:1,currency:'gram'}},now+1);
+  assert.equal(b.current(g,now+1),null);
+});
+test('Public feed clears on disconnect, rejects obsolete frames and tolerates socket failure',()=>{
+  let socket,sub;
+  const m=telegramMarket(class {constructor(){socket=this;}send(data){sub=JSON.parse(data);}close(){}});
+  m.connect();
+  const send=e=>socket.onmessage({data:JSON.stringify(e)});
+  send({type:'hello'});assert.deepEqual(sub.markets,['telegram','mrkt','getgems']);
+  send({...sub,type:'subscribed'});send(frame('getgems'));assert.equal(m.list().length,1);
+  socket.onerror();send(frame('mrkt'));assert.equal(m.list().length,0);
+  const broken=telegramMarket(class {constructor(){throw Error('offline');}});
+  assert.doesNotThrow(()=>broken.connect());assert.equal(broken.list().length,0);
+  m.close();broken.close();
+});
+test('A live price can trigger an early check, but a cancelled Portals bid or missing Bubble lot never passes',async()=>{
+  const cfg=settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))));
+  const {data,fee}=await catalog(demoApi),c=data.collections[0],orders=await offersFor(demoApi,c.id,cfg);
+  const book=telegramListingBook(),queue=liveCandidates();
+  book.update(frame('mrkt',now),now);
+  const a={...book.list(now)[0],collection:c.name,traits:{backdrop:'Black'}};
+  queue.remember(c,orders,fee,now-600000);
+  const next=()=>queue.next([a],cfg,{},()=>false,now);
+  assert.equal(next().c,c);assert.equal(next(),undefined);
+  const opts={api:demoApi,c,orders,fee,quotes:[a],cfg,rates:{},currentFeed:async q=>q};
+  assert.ok((await crossForCollection(opts)).length);
+  assert.deepEqual(await crossForCollection({...opts,api:async()=>({offers:[]})}),[]);
+  assert.deepEqual(await crossForCollection({...opts,quotes:[{...a,feed:null,source:'Bubble · MRKT'}],currentFeed:async()=>null}),[]);
+});
 const offer={provider:'getgems',collection:name,scope:{models:['Ruby'],backdrops:['Black'],symbols:[]},
   scope_type:'trait',offer_id:'123',price_ton:15,currency:'TON',quantity:1};
 const item={provider:'marketapp',totalPrice:12,link:'https://marketapp.org/nft/abc',normalized:{

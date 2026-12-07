@@ -66,6 +66,7 @@ export function shortSignal(name,number,ask,bid,result,currency,rates = {},preli
   };
   return [name+' #'+number,
     quoteLine('Купить',ask),quoteLine('Продать',bid),
+      ask.feed==='see' ? 'Данные: https://see.tg'+(ask.venue==='telegram'?'':' · Сверь цену на площадке по номеру подарка.') : '',
     (preliminary ? 'Остаток до переноса и других сборов' : 'Прибыль после комиссии')+' · '+quotedPrice(result,currency,rates),
     rateNote([ask.currency,bid.currency,currency],rates),
   ].filter(Boolean).join('\n');

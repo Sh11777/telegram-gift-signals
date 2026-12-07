@@ -21,7 +21,7 @@ function compatible(ask,bid,allowMissing) {
   if (!Number.isSafeInteger(ask.number) || ask.number < 1 ||
       collectionKey(ask.collection) !== collectionKey(bid.collection) ||
       (bid.number != null && bid.number !== ask.number) || ask.url === bid.url ||
-      (ask.venue === 'portals' && bid.source==='Portals')) return false;
+      (ask.venue && ask.venue===bid.venue) || (ask.venue === 'portals' && bid.source==='Portals')) return false;
   for (const [trait,values] of Object.entries(bid.traits)) {
     if (!Object.hasOwn(attributes,trait)) return false;
     const accepted = Array.isArray(values) ? values : [values];
@@ -154,7 +154,7 @@ export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botN
       const g=data.results.find(g=>g.id===q.id);
       return g?portalAsk(c,g):null;
     }
-    if(other.feed && q.source.startsWith('Bubble')) return currentFeed ? currentFeed(q) : null;
+    if(q.source.startsWith('Bubble')) return currentFeed ? currentFeed(q) : null;
     if(q.feed) return currentFeed ? currentFeed(q) : null;
     if (!q.source.startsWith('Telegram @')) return q;
     if (!checkedPosts.has(q.url)) checkedPosts.set(q.url,post(q.url));

@@ -1,10 +1,33 @@
 import {readMarketQuotes,readFragmentCollection,readBubbleCollection} from './public-market.mjs';
 import {readChatQuotes} from './chat-feed.mjs';
-import {collectionKey} from './cross-market.mjs';
+import {collectionKey,compareQuotes,portalBidQuote} from './cross-market.mjs';
 import {swiftMarket} from './swift.mjs';
 import {telegramMarket} from './telegram-market.mjs';
 import {groupReader} from './group-reader.mjs';
 import {getgemsOnchain} from './getgems-onchain.mjs';
+
+// Old bids only prioritize work. crossForCollection fetches live orders before emitting a match.
+export function liveCandidates() {
+  const books=new Map(), attempted=new Map();
+  return {
+    remember(c,orders,fee,now=Date.now()){
+      books.set(collectionKey(c.name),{c,orders,at:now,bids:orders.map(o=>portalBidQuote(c,o,fee,null,now))});
+    },
+    next(rows,cfg,rates,seen,now=Date.now()){
+      for(const [key,b] of books) if(now-b.at>1800000)books.delete(key);
+      for(const [key,end] of attempted) if(now>=end)attempted.delete(key);
+      for(const q of rows){
+        const b=books.get(collectionKey(q.collection));
+        if(!b || q.expiresAt<=now || seen(q))continue;
+        const id=[q.venue,q.url,q.seenAt,q.price].join('|');
+        if(attempted.has(id))continue;
+        attempted.set(id,q.expiresAt);
+        if(b.bids.some(bid=>compareQuotes(q,{...bid,seenAt:now},cfg,rates,now)))return {c:b.c,bids:b.orders,quotes:[q]};
+      }
+    },
+    clear(){books.clear();attempted.clear();},
+  };
+}
 
 export function externalSources() {
   const swift=process.env.GIFT_SWIFT_KEY ? swiftMarket(process.env.GIFT_SWIFT_KEY) : null;
@@ -24,10 +47,13 @@ export function externalSources() {
     knownPosts.set(q.url,{fingerprint,at:q.seenAt});
   }
   const add = q => { if (Date.now()-q.seenAt<86400000) { submitted.set(q.url,q); notice(q); } };
-  return {add,pendingNames,close(){native.close();groups.close();},pause(){native.close();groups.close();next=0;},
+  const live=liveCandidates();
+  return {add,pendingNames,remember:live.remember,
+    candidate:(cfg,rates,seen)=>live.next(native.list(),cfg,rates,seen),
+    close(){native.close();groups.close();},pause(){native.close();groups.close();live.clear();next=0;},
     status() {
       return [...feeds.map(f=>f.name+' — '+(f.error?'ошибка чтения':!f.at?'ожидает чтения':f.rows.length+' котировок')),
-        'Рынок Telegram (see.tg) — '+native.status(),
+        'Данные https://see.tg — '+native.status(),
         'OTC-чаты — '+groups.status(),
         'Sales Tracker — ручной поиск: https://salestracker.tg/deals',
         ...(swift?[]:['Swift · покупатели MRKT/Getgems и лоты Marketapp/MRKT/Getgems — нужен ключ Swift']),
@@ -55,7 +81,7 @@ export function externalSources() {
         }
       }));
       for (const q of submitted.values()) if (!portalNames.has(collectionKey(q.collection))) pendingNames.set(collectionKey(q.collection),q.collection);
-      console.log('Рынок Telegram (see.tg) · '+native.status());
+      console.log('Лента see.tg · '+native.status());
     },
     async forCollection(name) {
       const local = await Promise.all([
@@ -87,7 +113,7 @@ export function externalSources() {
       return quotes;
     },
     checker() {
-      const books=new Map(), checkedNfts=new Map();
+      const books=new Map(), checkedNfts=new Map(), bubble=new Map();
       return async q=>{
         if (q.feed==='getgems-onchain') {
           if (!checkedNfts.has(q.id)) checkedNfts.set(q.id,onchain.current(q));
@@ -95,7 +121,10 @@ export function externalSources() {
         }
         if(q.feed==='group') return groups.current(q);
         if(q.feed==='see') return native.current(q);
-        if(q.source.startsWith('Bubble')) return (await readBubbleCollection(q.collection)).find(a=>a.url===q.url && a.number===q.number && a.venue===q.venue) ?? null;
+        if(q.source.startsWith('Bubble')) {
+          if(!bubble.has(q.collection)) bubble.set(q.collection,readBubbleCollection(q.collection));
+          return (await bubble.get(q.collection)).find(a=>a.url===q.url && a.number===q.number && a.venue===q.venue) ?? null;
+        }
         if(q.feed!=='swift') return q;
         if(q.side==='ask') return (await swift.lots(q.collection,q.number)).find(a=>a.venue===q.venue && a.number===q.number && a.url===q.url) ?? null;
         if(!books.has(q.collection)) books.set(q.collection,swift.book(q.collection));

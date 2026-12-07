@@ -182,14 +182,15 @@ async function main() {
   }
   if (bot) void bot.listen(manual,() => running,status,liveBid,importPost,details,
     () => spreadStats(history(),cat?.rates),controls);
+  const seenAsk=ask=>notices.has(eventGiftKey({type:'lead',collection:ask.collection,number:ask.number,askUrl:ask.url}));
   async function reportLeads(c,result,visit,allowed) {
     if(!allowed())return;
-    const quotes=await external.forCollection(c.name);
+    const quotes=result.quotes ?? await external.forCollection(c.name);
     if(!allowed())return;
     const rates=cat.rates;
     const pairs=await crossForCollection({api:c.id?guardedApi(allowed):null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates,
       botName:bot?.username,round:visit,currentFeed:external.checker(),
-      seenAsk:ask=>notices.has(eventGiftKey({type:'lead',collection:ask.collection,number:ask.number,askUrl:ask.url}))});
+      seenAsk});
     for (const match of pairs) {
       if(!allowed())return;
       const {ask,bid}=match;
@@ -268,13 +269,21 @@ async function main() {
         if (!demo && !cfg.collections.length && external.pendingNames.size) {
           const byName=new Map(cat.data.collections.map(c=>[collectionKey(c.name),c]));
           const urgent=[...external.pendingNames].map(([key,name])=>byName.get(key) || {name});
-          chosen=[...new Map([...urgent,...chosen].map(c=>[collectionKey(c.name),c])).values()].slice(0,cfg.autoCollectionCount);
+          const priority=cfg.autoCollectionCount===1 ? round%2 : cfg.autoCollectionCount-1;
+          chosen=[...new Map([...urgent.slice(0,priority),...chosen,...urgent].map(c=>[collectionKey(c.name),c])).values()].slice(0,cfg.autoCollectionCount);
         }
         if (!chosen.length) throw Error('Portals не вернул доступных коллекций с заявками.');
         for (const c of chosen) {
           if (!allowed()) break;
           external.pendingNames.delete(collectionKey(c.name));
-          if (mode === 'watch') await followUp(allowed);
+          if (mode === 'watch') {
+            await followUp(allowed);
+            if(allowed() && !cfg.collections.length){
+              const hit=external.candidate(cfg,cat.rates,seenAsk);
+              if(hit)try {await reportLeads(hit.c,hit,0,allowed);}
+              catch(err){console.error('Лента see.tg · проверка заявки: '+err.message);}
+            }
+          }
           if(!allowed())break;
           if (!c.id) {
             try { await reportLeads(c,{bids:[]},0,allowed); }
@@ -315,6 +324,7 @@ async function main() {
             }
           }
           if (!demo) {
+            external.remember(c,result.bids,feeFor(c,cat.fee));
             try { await reportLeads(c,result,visit.scans-1,allowed); }
             catch (err) { console.error(c.name+' · внешние предложения не проверены: '+err.message); }
           }

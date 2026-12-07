@@ -14,7 +14,7 @@ const commands = [
   {command:'status',description:'Состояние сканера'},
 ];
 export function signalButtons(lotUrl,{collectionId,buyerUrl,buyerLabel}) {
-  const lot={text:'Открыть лот',url:lotUrl};
+  const lot={text:lotUrl.startsWith('https://t.me/nft/')?'Карточка подарка':'Открыть лот',url:lotUrl};
   const buyer=collectionId ? collectionButton(collectionId) : {text:buyerLabel||'Пост покупателя',url:buyerUrl};
   return [[lot,buyer]];
 }
