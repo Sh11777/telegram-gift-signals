@@ -37,9 +37,41 @@ export function portals(key, request = fetch, gap = 1100) {
     return job;
   };
 }
+// A full mixed page can contain nothing but rare traits. Remember only the
+// pagination strategy, never a price or a live order, between checks.
+const splitBooks = new Set();
 export async function offersFor(api, collection, cfg) {
-  const raw = await api('collection-offers/' + collection + '/all', {limit:'100'});
-  return activeOffers(raw, collection, Date.now(), cfg.minOfferSeconds);
+  const path='collection-offers/'+collection+'/all';
+  const read=async scope=>{
+    const raw=await api(path,{limit:'100',...(scope?{scope}:{})});
+    const groups=Array.isArray(raw)?raw:[raw];
+    const bids=activeOffers(groups,collection,Date.now(),cfg.minOfferSeconds);
+    return {bids,count:groups.reduce((n,g)=>n+g.offers.length,0)};
+  };
+  const broad=b=>!Object.values(b.scope).some(values=>values.length);
+  let first;
+  if(!splitBooks.has(collection)){
+    first=await read();
+    if(first.count<100)return first.bids;
+    splitBooks.add(collection);
+  }
+  const pages=[];
+  for(const scope of ['broad','trait']){
+    const matches=b=>broad(b)===(scope==='broad');
+    if(first?.bids.filter(matches).length===100){
+      pages.push(first);
+      continue;
+    }
+    try { pages.push(await read(scope)); }
+    catch(err){
+      if(err.fatal || err.paused)throw err;
+      if(!pages.length && !first)throw err;
+      console.error('Portals · неполная выдача заявок '+scope+': '+err.message);
+      if(first)pages.push({bids:first.bids.filter(matches),count:100});
+    }
+  }
+  if(pages.length===2 && pages[0].count+pages[1].count<100)splitBooks.delete(collection);
+  return activeOffers(pages.map(p=>({offers:p.bids})),collection,Date.now(),cfg.minOfferSeconds);
 }
 async function lots(api, query) {
   const raw = await api('nfts/search', query);

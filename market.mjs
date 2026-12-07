@@ -149,8 +149,12 @@ export function queriesFor(offers, collection, cfg, fee, round) {
   }
   const all = [...scopes.values()];
   if (all.length <= cfg.scopeSearchesPerCollection) return all;
-  const offset = (round * cfg.scopeSearchesPerCollection) % all.length;
-  return Array.from({length: cfg.scopeSearchesPerCollection}, (_, i) => all[(offset+i) % all.length]);
+  const general=all.find(q=>!Object.keys(q).some(k=>k.startsWith('filter_by_')));
+  const fixed=general && cfg.scopeSearchesPerCollection>1 ? [general] : [];
+  const rotating=fixed.length?all.filter(q=>q!==general):all;
+  const slots=cfg.scopeSearchesPerCollection-fixed.length;
+  const offset = (round * slots) % rotating.length;
+  return [...fixed,...Array.from({length:slots},(_,i)=>rotating[(offset+i)%rotating.length])];
 }
 export function evaluate(gift, offers, fee, cfg, now, pinnedId) {
   if (!gift || !uuid(gift.id) || !uuid(gift.collection_id) || gift.status !== 'listed' ||

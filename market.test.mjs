@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {activeOffers, baseFee, collectionsForScan, display, evaluate, queriesFor, settings, units} from './market.mjs';
-import {catalog, feeFor, inspect, portals, recheck} from './portals.mjs';
+import {catalog, feeFor, inspect, portals, recheck, offersFor} from './portals.mjs';
 import {demoApi} from './demo.mjs';
 
 const cfg = settings({...JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))),minProfitRub:'0'});
@@ -14,6 +14,26 @@ const original = (await demoApi(dataPath))[0].offers;
 const [gift, otherColor, locked] = (await demoApi('nfts/search')).results;
 const now = Date.now();
 const eligible = rows => activeOffers([{offers:rows}],c.id,now,20);
+test('Full Portals page: collect general bids, keep rotating traits, recheck and drop closed bids',async()=>{
+  const id='00000000-0000-4000-8000-000000666666';
+  const rows=Array.from({length:100},(_,i)=>({...original[0],collection_id:id,
+    id:'00000000-0000-4000-8000-'+String(i+100).padStart(12,'0'),scope:{models:['Model '+i]}}));
+  const general={...original[1],collection_id:id,scope:{}};
+  const calls=[];
+  const api=async(path,q)=>{
+    calls.push(q.scope||'mixed');
+    return [{offers:q.scope==='broad'?[general,general]:rows}];
+  };
+  const bids=await offersFor(api,id,cfg);
+  assert.equal(bids.length,101);
+  assert.deepEqual(calls,['mixed','broad']);
+  const queries=i=>queriesFor(bids,id,{...cfg,scopeSearchesPerCollection:3},fee,i);
+  assert.equal(queries(0)[0].filter_by_models,undefined);
+  assert.notDeepEqual(queries(0)[1],queries(1)[1]);
+  general.current_nfts=general.max_nfts;
+  assert.equal((await offersFor(api,id,cfg)).length,100);
+  assert.deepEqual(calls.slice(2),['broad','trait']);
+});
 const quote = (g, overrides = {}) => evaluate(g,eligible(original),fee,{...sampleCfg,...overrides},now);
 
 test('Обход всего каталога при нулевых объёмах, обновлениях и ручном выборе', () => {
