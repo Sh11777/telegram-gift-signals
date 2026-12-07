@@ -13,6 +13,7 @@ import {pair, personalBot, signalButtons} from './telegram.mjs';
 import {spreadStats} from './stats.mjs';
 import {eventGiftKey, giftNotifications} from './gift-history.mjs';
 import {scanControl} from './scan-control.mjs';
+import {saleBoard,saleRows,latestSales} from './sales.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -90,6 +91,8 @@ async function main() {
   const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
   const notices = giftNotifications(record);
   const external = externalSources();
+  const sales=saleBoard(external.currentListing);
+  let nextSales=0;
   if (!demo) {
     for await (const e of history()) {
       if (mode === 'watch') notices.restore(e);
@@ -136,7 +139,7 @@ async function main() {
   };
   const controls={
     async start(){refreshSettings();scanning.set(true);lastScanError='';console.log('Управление · поиск запущен.');},
-    async stop(){scanning.set(false);external.pause();await inFlightAlert;console.log('Управление · поиск остановлен; Telegram остаётся на связи.');},
+    async stop(){scanning.set(false);external.pause();sales.clear();nextSales=0;await inFlightAlert;console.log('Управление · поиск остановлен; Telegram остаётся на связи.');},
   };
   process.once('SIGINT',() => { running=false; });
   let lastScan = null;
@@ -181,12 +184,13 @@ async function main() {
     return 'Расчёт на момент сигнала\n'+e.text;
   }
   if (bot) void bot.listen(manual,() => running,status,liveBid,importPost,details,
-    () => spreadStats(history(),cat?.rates),controls);
+    () => spreadStats(history(),cat?.rates),controls,()=>sales.view(cat?.rates));
   const seenAsk=ask=>notices.has(eventGiftKey({type:'lead',collection:ask.collection,number:ask.number,askUrl:ask.url}));
   async function reportLeads(c,result,visit,allowed) {
     if(!allowed())return;
     const quotes=result.quotes ?? await external.forCollection(c.name);
     if(!allowed())return;
+    if(!result.quotes)sales.save(c.name,[...saleRows(result.listings??[],c),...quotes]);
     const rates=cat.rates;
     const pairs=await crossForCollection({api:c.id?guardedApi(allowed):null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates,
       botName:bot?.username,round:visit,currentFeed:external.checker(),
@@ -262,6 +266,20 @@ async function main() {
       try {
         refreshSettings();
         await refreshCatalog(allowed);
+        if(!allowed())continue;
+        if(!demo && !cfg.collections.length && Date.now()>=nextSales){
+          nextSales=Date.now()+45000;
+          try {
+            const rows=await latestSales(guardedApi(allowed),cfg);
+            if(!allowed())continue;
+            sales.update(rows);
+            console.log('Продажи Portals · свежих объявлений в выборке '+rows.length);
+          } catch(err){
+            if(err.fatal)throw err;
+            sales.update([]);
+            console.error('Новые продажи Portals · '+err.message);
+          }
+        }
         if(!allowed())continue;
         if (!demo) await external.refresh(new Set(cat.data.collections.map(c=>collectionKey(c.name))));
         if(!allowed())continue;

@@ -6,12 +6,14 @@ import {collectionLink,sleep} from './portals.mjs';
 const collectionButton = id => ({text:'Коллекция в Portals',url:collectionLink(id)});
 const statsButton = '📊 Статистика';
 const startButton = '▶️ Запустить', stopButton = '⏹ Остановить', statusButton = 'ℹ️ Статус';
-const keyboard = {keyboard:[[{text:startButton},{text:stopButton}],[{text:statsButton},{text:statusButton}]],resize_keyboard:true,is_persistent:true};
+const salesButton='🏷 Продажи';
+const keyboard = {keyboard:[[{text:startButton},{text:stopButton}],[{text:statsButton},{text:statusButton}],[{text:salesButton}]],resize_keyboard:true,is_persistent:true};
 const commands = [
   {command:'start',description:'Запустить поиск подарков'},
   {command:'stop',description:'Остановить поиск; бот останется на связи'},
   {command:'stats',description:statsButton},
   {command:'status',description:'Состояние сканера'},
+  {command:'sales',description:'Новые лоты и сравнение цен продавцов'},
 ];
 export function signalButtons(lotUrl,{collectionId,buyerUrl,buyerLabel}) {
   const lot={text:lotUrl.startsWith('https://t.me/nft/')?'Карточка подарка':'Открыть лот',url:lotUrl};
@@ -70,7 +72,7 @@ export async function personalBot(token, dir) {
   const send = (text, buttons) => tg('sendMessage',{chat_id:target.chat,text,
     link_preview_options:{is_disabled:true},reply_markup:buttons ? {inline_keyboard:buttons} : keyboard});
   const sendCheck = reply => send(reply.text,reply.collectionId ? [[collectionButton(reply.collectionId)]] : undefined);
-  return {send, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls) {
+  return {send, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls, sales) {
     let offset = 0;
     let nextMenuAttempt = 0;
     while (running()) {
@@ -112,6 +114,12 @@ export async function personalBot(token, dir) {
           const detail=/^\/start details_([0-9a-f]{20})$/.exec(text);
           if (detail) {
             await send(details(detail[1]));
+            continue;
+          }
+          const list=/^\/sales(?:@(\w+))?$/i.exec(text);
+          if(text===salesButton || (list && (!list[1] || list[1].toLowerCase()===me.username.toLowerCase()))){
+            const reply=sales();
+            await send(reply.text,reply.buttons);
             continue;
           }
           const entry = /^\/stats(?:@(\w+))?$/i.exec(text);

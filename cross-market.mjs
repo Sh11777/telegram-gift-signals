@@ -76,7 +76,7 @@ export function portalBidQuote(c,b,fee,botName,seenAt) {
     url:botName ? bidLink(c.id,b.id,botName) : collectionLink(c.id)};
 }
 
-function portalAsk(c,g) {
+export function portalAsk(c,g) {
   if (!uuid(g.id) || !Number.isSafeInteger(g.external_collection_number) || g.collection_id !== c.id ||
       g.status !== 'listed' || g.is_owned !== false || !Array.isArray(g.attributes) ||
       (g.unlocks_at != null && !(Date.parse(g.unlocks_at) <= Date.now()))) return null;

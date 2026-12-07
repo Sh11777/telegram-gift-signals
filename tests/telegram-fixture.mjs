@@ -52,7 +52,7 @@ globalThis.fetch=async (url, opts={})=>{
         const lead=readFileSync(join(dir,'events.jsonl'),'utf8').trim().split('\n').map(JSON.parse).find(e=>e.type==='lead');
         if(lead) {
           leadChecked=true;
-          const commands=['/start '+new URL(lead.bidUrl).searchParams.get('start'),'/start details_'+lead.code,'📊 Статистика'];
+          const commands=['/start '+new URL(lead.bidUrl).searchParams.get('start'),'/start details_'+lead.code,'/sales','📊 Статистика'];
           result=commands.map((text,i)=>({update_id:11+i,message:{chat:{type:'private',id:9876},from:{id:9876},text}}));
         }
       }
