@@ -10,6 +10,7 @@ const key=eventGiftKey(portal);
 test('one gift across venues and changed terms, another gift number still gets delivered', async () => {
   const notices=giftNotifications(()=>{});
   notices.restore(oldLead);
+  assert.equal(notices.has(key),true);
   let count=0;
   const deliver=async()=>{count++;};
   assert.equal(await notices.send(key,deliver),false);

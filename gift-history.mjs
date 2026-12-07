@@ -19,6 +19,7 @@ export function eventGiftKey(e) {
 export function giftNotifications(record) {
   const seen = new Set(), legacySignals = new Map();
   return {
+    has(key) { return seen.has(key); },
     restore(e) {
       if (e.type === 'notice-reserved') seen.add(e.giftKey);
       else if (e.type === 'notice-released') seen.delete(e.giftKey);

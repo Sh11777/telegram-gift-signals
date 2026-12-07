@@ -43,6 +43,19 @@ test('Scanner rechecks external buyer, handles shared venue links and rejects ca
   assert.equal((await crossForCollection({...opts,rates:{},currentFeed:async q=>q})).length,1);
   assert.equal((await crossForCollection({...opts,cfg:{...cfg,minRub:1n},rates:{},currentFeed:async q=>q})).length,0);
 });
+test('A notified listing cannot hide a smaller positive spread for another gift on the same order',async()=>{
+  const cfg=settings(JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))));
+  const a=swiftAsk(item,name), b=swiftBid(offer,name);
+  const next={...a,id:'new',url:'https://marketapp.org/nft/def',number:9,price:'14.999999999'};
+  const opts={api:null,c:{name},orders:[],fee:0n,quotes:[a,b,next],cfg,rates:{},currentFeed:async q=>q};
+  assert.equal((await crossForCollection(opts))[0].ask.number,8);
+  for (const quotes of [opts.quotes,[next,b,a]]) {
+    const pairs=await crossForCollection({...opts,quotes,seenAsk:q=>q.number===8});
+    assert.equal(pairs.length,1);
+    assert.equal(pairs[0].ask.number,9);
+    assert.equal(pairs[0].room,'0.000000001');
+  }
+});
 test('Telegram native listing uses explicit prices, invalidates on sale, ignores old events and expires',()=>{
   const book=telegramListingBook(),gift={num:8,slug:'TestGift',title:name,resellAmountTon:'12600000000',resellAmountStars:'999',backdrop:'Blue'};
   const frame={type:'event',market:'telegram',event:'listing',gift,at:new Date(now-300).toISOString(),price:{amount:999,currency:'xtr'}};

@@ -108,7 +108,7 @@ async function listingsForBuyers(api,c,bids,cfg) {
   return [...found.values()];
 }
 
-export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botName,round=0,details=readFragmentGift,post=readChatPost,currentFeed}) {
+export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botName,round=0,details=readFragmentGift,post=readChatPost,currentFeed,seenAsk=()=>false}) {
   const local = [...new Map(quotes.filter(q => collectionKey(q.collection) === collectionKey(c.name) &&
     live(q,Date.now())).map(q=>[[q.side,q.source,q.id||q.url].join('|'),q])).values()];
   if (!local.length) return [];
@@ -141,7 +141,10 @@ export async function crossForCollection({api,c,orders,fee,quotes,cfg,rates,botN
       const match=compareQuotes(ask,bid,cfg,rates);
       if (!match) continue;
       const key=[bid.source,bid.id || bid.url,match.currency].join('|');
-      if (!best.has(key) || units(match.room)>units(best.get(key).room)) best.set(key,match);
+      // A previously notified bargain must not hide an unseen gift for the same bid.
+      const previous=best.get(key);
+      if (!previous || (seenAsk(previous.ask)!==seenAsk(ask)
+        ? !seenAsk(ask) : units(match.room)>units(previous.room))) best.set(key,match);
     }
   }
   const checkedPosts=new Map(), ready=[];

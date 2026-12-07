@@ -46,7 +46,7 @@ async function lots(api, query) {
   if (!Array.isArray(raw.results)) throw Error('Portals: неизвестный формат выдачи лотов.');
   return raw.results;
 }
-export async function inspect(api, c, cfg, fee, round, skip = () => false, rates = {}) {
+export async function inspect(api, c, cfg, fee, round, skip = () => false, rates = {}, seen = () => false) {
   const offers = await offersFor(api,c.id,cfg);
   const found = new Map();
   const queries = queriesFor(offers,c.id,cfg,fee,round);
@@ -56,7 +56,8 @@ export async function inspect(api, c, cfg, fee, round, skip = () => false, rates
       if (signal && meetsRubleFloor(signal.profit,'GRAM',rates,cfg.minRub) && !skip(signal)) found.set(gift.id,signal);
     }
   }
-  const candidates = [...found.values()].sort((a,b) => units(a.profit) > units(b.profit) ? -1 : units(a.profit) < units(b.profit) ? 1 : 0);
+  const candidates = [...found.values()].sort((a,b) => Number(seen(a))-Number(seen(b)) ||
+    (units(a.profit) > units(b.profit) ? -1 : units(a.profit) < units(b.profit) ? 1 : 0));
   // One alert per collection per pass: competing gifts can consume the same bid.
   for (const candidate of candidates.slice(0,3)) {
     const fresh = await recheck(api,candidate,cfg,fee,rates);

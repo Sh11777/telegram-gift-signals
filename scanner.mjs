@@ -73,8 +73,19 @@ async function main() {
   if (!['demo','once','watch','check'].includes(mode)) throw Error('Команды: demo, once, watch, check КОД, report.');
   const demo = mode === 'demo';
   // The example stays reproducible after the operator customises the real filters.
-  const raw = JSON.parse(readFileSync(join(root,'settings.json'),'utf8').replace(/^\uFEFF/,''));
-  const cfg = settings(demo ? {...raw, collections:[], maxBuyGram:null, minProfitGram:'0',minProfitRub:'0',minReturnPercent:'0',extraCostGram:'0'} : raw);
+  const readConfig=()=>readFileSync(join(root,'settings.json'),'utf8').replace(/^\uFEFF/,'');
+  let configText=readConfig(),raw=JSON.parse(configText);
+  let cfg = settings(demo ? {...raw, collections:[], maxBuyGram:null, minProfitGram:'0',minProfitRub:'0',minReturnPercent:'0',extraCostGram:'0'} : raw);
+  function refreshSettings() {
+    if(mode!=='watch')return;
+    const text=readConfig();
+    if(text===configText)return;
+    const next=JSON.parse(text);
+    cfg=settings(next);
+    raw=next;
+    configText=text;
+    console.log('Настройки обновлены. Минимум в ₽: '+display(cfg.minRub));
+  }
   const api = demo ? demoApi : portals(process.env.GIFT_PORTALS_KEY);
   const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
   const notices = giftNotifications(record);
@@ -124,7 +135,7 @@ async function main() {
     return job;
   };
   const controls={
-    async start(){scanning.set(true);lastScanError='';console.log('Управление · поиск запущен.');},
+    async start(){refreshSettings();scanning.set(true);lastScanError='';console.log('Управление · поиск запущен.');},
     async stop(){scanning.set(false);external.pause();await inFlightAlert;console.log('Управление · поиск остановлен; Telegram остаётся на связи.');},
   };
   process.once('SIGINT',() => { running=false; });
@@ -177,7 +188,8 @@ async function main() {
     if(!allowed())return;
     const rates=cat.rates;
     const pairs=await crossForCollection({api:c.id?guardedApi(allowed):null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates,
-      botName:bot?.username,round:visit,currentFeed:external.checker()});
+      botName:bot?.username,round:visit,currentFeed:external.checker(),
+      seenAsk:ask=>notices.has(eventGiftKey({type:'lead',collection:ask.collection,number:ask.number,askUrl:ask.url}))});
     for (const match of pairs) {
       if(!allowed())return;
       const {ask,bid}=match;
@@ -200,7 +212,8 @@ async function main() {
   }
   const skip = s => [...recent.values()].some(e => Date.now()-e.at < 600000 &&
     ((e.signal.giftId === s.giftId && e.signal.ask === s.ask && e.signal.bid === s.bid) ||
-     (e.signal.offerId === s.offerId && e.signal.bid === s.bid && units(e.signal.profit) >= units(s.profit))));
+     (e.signal.offerId === s.offerId && e.signal.bid === s.bid && units(e.signal.profit) >= units(s.profit)
+       && !notices.has(e.giftKey || eventGiftKey(e)))));
   async function followUp(allowed) {
     for (const [id,e] of pending) {
       if(!allowed())return;
@@ -237,6 +250,7 @@ async function main() {
   }
   console.log(demo ? 'ДЕМО · учебные цены, без сети и записи в журнал.' :
     'Portals · только чтение · ' + (bot ? 'терминал и личный Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
+  if(bot)console.log('Пороги прибыли · ₽ '+display(cfg.minRub)+' · GRAM '+display(cfg.min)+' · % '+display(cfg.roi));
   let round = 0;
   const visits = new Map();
   try {
@@ -245,6 +259,7 @@ async function main() {
       const revision=scanning.revision;
       const allowed=()=>running && scanning.enabled && scanning.revision===revision;
       try {
+        refreshSettings();
         await refreshCatalog(allowed);
         if(!allowed())continue;
         if (!demo) await external.refresh(new Set(cat.data.collections.map(c=>collectionKey(c.name))));
@@ -271,7 +286,8 @@ async function main() {
           visit.round = round;
           visits.set(c.id,visit);
           try {
-            result = await inspect(guardedApi(allowed),c,cfg,feeFor(c,cat.fee),visit.scans,skip,cat.rates);
+            result = await inspect(guardedApi(allowed),c,cfg,feeFor(c,cat.fee),visit.scans,skip,cat.rates,
+              signal=>notices.has(eventGiftKey({type:'signal',collection:c.name,signal})));
             if(!allowed())break;
             lastScan = {name:c.name,at:Date.now()};
             lastScanError='';

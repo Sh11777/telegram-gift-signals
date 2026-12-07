@@ -33,6 +33,20 @@ test('Portals filters after fees, including the final recheck',async()=>{
   assert.equal(await recheck(apiWithPrice('19.400000001'),exact.signal,cfg,fee,{RUB:'100'}),null);
   assert.equal((await inspect(apiWithPrice('19.4'),c,cfg,fee,0)).signal,null);
 });
+test('An unseen Portals gift wins over a previously notified top spread',async()=>{
+  const {data,fee}=await catalog(demoApi),c=data.collections[0];
+  const api=async(path,params)=>{
+    const result=await demoApi(path,params);
+    for(const g of result.results||[])if(g.external_collection_number===43){
+      g.attributes.find(a=>a.type==='backdrop').value='Black';
+      g.price='19.599999999';
+    }
+    return result;
+  };
+  const r=await inspect(api,c,{...cfg,minRub:0n},fee,0,()=>false,{},s=>s.number===42);
+  assert.equal(r.signal.number,43);
+  assert.equal(r.signal.profit,'0.000000001');
+});
 test('External deals filter net RUB, not gross difference before fees',()=>{
   const now=Date.now();
   const ask={side:'ask',source:'Telegram @seller',collection:'Gift',number:1,traits:{},url:'https://t.me/seller/1',price:'100',currency:'RUB',seenAt:now};
