@@ -90,7 +90,10 @@ export function settings(raw) {
   if (!Array.isArray(raw.collections) || !raw.collections.every(n => typeof n === 'string' && n.trim()))
     throw Error('collections должен содержать список названий.');
   return {...raw, cap: raw.maxBuyGram == null ? null : units(raw.maxBuyGram), min: units(raw.minProfitGram),minRub:units(raw.minProfitRub ?? '0'),
-    roi: units(raw.minReturnPercent), extra: units(raw.extraCostGram)};
+      minLead:units(raw.minLeadRub ?? '0'),roi: units(raw.minReturnPercent), extra: units(raw.extraCostGram)};
+}
+export function crossSettings(cfg) {
+  return cfg.minLead>cfg.minRub?{...cfg,minRub:cfg.minLead}:cfg;
 }
 export function baseFee(config) {
   const fee = units(config.commission);

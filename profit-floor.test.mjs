@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {meetsRubleFloor,units,settings} from './market.mjs';
+import {meetsRubleFloor,units,settings,crossSettings} from './market.mjs';
 import {compareQuotes} from './cross-market.mjs';
 import {inspect,recheck,catalog} from './portals.mjs';
 import {demoApi} from './demo.mjs';
@@ -55,4 +55,15 @@ test('External deals filter net RUB, not gross difference before fees',()=>{
   assert.equal(compareQuotes(ask,{...bid,price:'124.99'},cfg,{},now),null);
   assert.equal(compareQuotes({...ask,price:'1',currency:'GRAM'},{...bid,price:'1.2',currency:'GRAM',saleFee:0n},cfg,{RUB:'100'},now).room,'0.2');
   assert.equal(compareQuotes({...ask,price:'1',currency:'GRAM'},{...bid,price:'1.2',currency:'GRAM',saleFee:0n},cfg,{},now),null);
+});
+test('Остаток от 10 ₽ до округления только для внешних связок',()=>{
+  const base=settings({...JSON.parse(readFileSync(new URL('./settings.json',import.meta.url))),minProfitRub:'0',minLeadRub:'10'});
+  const now=Date.now(),ask={side:'ask',source:'Fragment',collection:'Gift',number:1,traits:{},url:'https://fragment.com/gift/gift-1',price:'9.7',currency:'TON',seenAt:now};
+  const bid={side:'bid',source:'Portals',collection:'Gift',traits:{},url:'https://t.me/portals',price:'10',currency:'TON',seenAt:now,saleFee:units('0.02')};
+  const check=(price,rates)=>compareQuotes({...ask,price},bid,crossSettings(base),rates,now);
+  assert.equal(check('9.7',{RUB:'100'}).room,'0.1');
+  assert.equal(check('9.700000001',{RUB:'100'}),null);
+  assert.equal(check('9.7',{}),null);
+  assert.equal(base.minRub,0n);
+  assert.equal(crossSettings(cfg).minRub,units('20'));
 });

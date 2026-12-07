@@ -3,7 +3,7 @@ import {readFileSync, existsSync, mkdirSync, appendFileSync, createReadStream} f
 import {createInterface} from 'node:readline';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {collectionsForScan, settings, units, rubleSummary, shortSignal, quotedPrice, netAfterFee, display, meetsRubleFloor} from './market.mjs';
+import {collectionsForScan, settings, crossSettings, units, rubleSummary, shortSignal, quotedPrice, netAfterFee, display, meetsRubleFloor} from './market.mjs';
 import {catalog, portals, feeFor, inspect, recheck, sleep, offersFor} from './portals.mjs';
 import {crossForCollection,decodeBid,leadMessage,collectionKey} from './cross-market.mjs';
 import {externalSources} from './external-sources.mjs';
@@ -85,7 +85,7 @@ async function main() {
     cfg=settings(next);
     raw=next;
     configText=text;
-    console.log('Настройки обновлены. Минимум в ₽: '+display(cfg.minRub));
+    console.log('Минимум в ₽ · Portals '+display(cfg.minRub)+' · внешние связки '+display(crossSettings(cfg).minRub));
   }
   const api = demo ? demoApi : portals(process.env.GIFT_PORTALS_KEY);
   const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
@@ -152,7 +152,8 @@ async function main() {
       cfg.min===0n && cfg.roi===0n ? 'Любой плюс после комиссии.' :
       'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
     return (scanning.enabled?'Сканер Portals запущен.':'Поиск остановлен. Обработчик Telegram на связи.')+'\n'+latest+
-      (lastScanError?'\nПоследняя ошибка: '+lastScanError:'')+'\n'+cap+' '+threshold+'\n'+external.status();
+      (lastScanError?'\nПоследняя ошибка: '+lastScanError:'')+'\n'+cap+' Внутри Portals · '+threshold+
+      (cfg.minLead>cfg.minRub?'\nОстаток до переноса и других сборов — от '+display(cfg.minLead)+' ₽.':'')+'\n'+external.status();
   };
   async function liveBid(payload) {
     const ids=decodeBid(payload);
@@ -191,7 +192,7 @@ async function main() {
     const quotes=result.quotes ?? await external.forCollection(c.name);
     if(!allowed())return;
     const rates=cat.rates;
-    const pairs=await crossForCollection({api:c.id?guardedApi(allowed):null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg,rates,
+    const pairs=await crossForCollection({api:c.id?guardedApi(allowed):null,c,orders:result.bids,fee:feeFor(c,cat.fee),quotes,cfg:crossSettings(cfg),rates,
       botName:bot?.username,round:visit,currentFeed:external.checker(),recentLots:result.recentLots,
       seenAsk});
     for (const match of pairs) {
@@ -255,7 +256,7 @@ async function main() {
   }
   console.log(demo ? 'ДЕМО · учебные цены, без сети и записи в журнал.' :
     'Portals · только чтение · ' + (bot ? 'терминал и личный Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
-  if(bot)console.log('Пороги прибыли · ₽ '+display(cfg.minRub)+' · GRAM '+display(cfg.min)+' · % '+display(cfg.roi));
+  if(bot)console.log('Минимум в ₽ · Portals '+display(cfg.minRub)+' · внешние связки '+display(crossSettings(cfg).minRub));
   let round = 0;
   const visits = new Map();
   const cancelRestart=mode==='watch'?watchRestart(dir,()=>{
@@ -288,7 +289,7 @@ async function main() {
           if (mode === 'watch') {
             await followUp(allowed);
             if(allowed() && !cfg.collections.length){
-              const hit=external.candidate(cfg,cat.rates,seenAsk);
+              const hit=external.candidate(crossSettings(cfg),cat.rates,seenAsk);
               if(hit)try {await reportLeads(hit.c,hit,0,allowed);}
               catch(err){console.error('Лента see.tg · проверка заявки: '+err.message);}
             }
