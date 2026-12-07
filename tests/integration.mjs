@@ -60,7 +60,8 @@ try {
   assert.equal(summaries.length,3);
   assert.match(summaries.at(-1).text,/За всё время · 8,2 TON \(≈ 820,00 ₽\)/);
   for(const summary of summaries){
-    assert.match(summary.text,/Последние 60 минут[\s\S]+За всё время/);
+    assert.match(summary.text,/Последние 60 минут[\s\S]+Последние 24 часа[\s\S]+За всё время/);
+    assert.match(summary.text,/МСК · |Сигналов пока нет/);
     assert.equal(summary.reply_markup.keyboard[0][0].text,'▶️ Запустить');
     assert.equal(summary.reply_markup.keyboard[0][1].text,'⏹ Остановить');
     assert.equal(summary.reply_markup.keyboard[1][0].text,'📊 Статистика');

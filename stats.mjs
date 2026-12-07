@@ -50,8 +50,20 @@ function totalLine(title, gifts, fallbackRate) {
   return {text:title + ' · ' + local(ton) + ' TON (' + rub + ')' + rest, usedFallback};
 }
 
+function historyPeriod(start, now) {
+  if (!Number.isFinite(start)) return 'Сигналов пока нет.';
+  const date = new Intl.DateTimeFormat('ru-RU', {
+    timeZone:'Europe/Moscow', day:'2-digit', month:'2-digit', year:'numeric',
+    hour:'2-digit', minute:'2-digit', hourCycle:'h23'
+  }).format(start);
+  const minutes = Math.floor((now-start)/60000);
+  const parts = [Math.floor(minutes/1440)+' дн.', Math.floor(minutes/60)%24+' ч', minutes%60+' мин'];
+  return 'С '+date+' МСК · '+(parts.filter(p=>!p.startsWith('0 ')).join(' ') || 'меньше минуты');
+}
+
 export async function spreadStats(history, rates = {}, now = Date.now()) {
-  const all = new Map(), recent = new Map();
+  const all = new Map(), recent = new Map(), daily = new Map();
+  let firstAt = Infinity;
   let lastRub = 0n, lastRateAt = -Infinity;
   for await (const event of history) {
     if (!Number.isFinite(event.at) || event.at > now) continue;
@@ -62,13 +74,17 @@ export async function spreadStats(history, rates = {}, now = Date.now()) {
       lastRateAt = spread.at;
     }
     rememberFirst(all, spread);
+    firstAt = Math.min(firstAt, spread.at);
+    if (spread.at > now - 24*hour) rememberFirst(daily, spread);
     if (spread.at > now - hour) rememberFirst(recent, spread);
   }
   const fallbackRate = ratePerGram('RUB', rates) || lastRub;
   const hourLine = totalLine('Последние 60 минут', recent, fallbackRate);
+  const dayLine = totalLine('Последние 24 часа', daily, fallbackRate);
   const allLine = totalLine('За всё время', all, fallbackRate);
-  const lines = ['📊 Статистика · теоретический заработок', hourLine.text, allLine.text,
+  const lines = ['📊 Статистика · теоретический заработок', hourLine.text, dayLine.text, allLine.text,
+    historyPeriod(firstAt, now),
     'Первый сигнал на подарок за период. Дополнительные сборы за перенос могут уменьшить сумму.'];
-  if (hourLine.usedFallback || allLine.usedFallback) lines.push('Для старых спредов без курса взят последний доступный курс ₽.');
+  if (hourLine.usedFallback || dayLine.usedFallback || allLine.usedFallback) lines.push('Для старых спредов без курса взят последний доступный курс ₽.');
   return lines.join('\n');
 }

@@ -4,6 +4,18 @@ import {spreadStats} from './stats.mjs';
 
 const now = 8000000;
 const hour = 3600000;
+test('rolling day excludes its left boundary and reports elapsed time since the first valid signal in Moscow',async()=>{
+  const start=Date.UTC(2026,11,1,22,5), end=start+49*hour+7*60000;
+  const gift=(at,room,number=1)=>({type:'lead',collection:'Gift',number,at,room,currency:'TON',rates:{RUB:'100'}});
+  const text=await spreadStats([gift(end,'0.1'),gift(end-24*hour,'1',2),gift(start,'2'),
+    gift(end-24*hour+1,'0.3'),gift(start-hour,'bad'),gift(end+1,'100')],{},end);
+  assert.match(text,/Последние 60 минут · 0,1 TON/);
+  assert.match(text,/Последние 24 часа · 0,3 TON \(≈ 30,00 ₽\)/);
+  assert.match(text,/За всё время · 3 TON/);
+  assert.match(text,/С 02\.12\.2026, 01:05 МСК · 2 дн\. 1 ч 7 мин/);
+  assert.match(await spreadStats([],{},end),/Сигналов пока нет/);
+  assert.match(await spreadStats([gift(end,'1')],{},end),/меньше минуты/);
+});
 const first = {type:'lead',at:10,currency:'GRAM',room:'0.3',
   text:'Предварительная связка · Bow Tie #10\nКурс Portals на 09:14 МСК · 1 GRAM ≈ 80,5 ₽'};
 const repeat = {type:'signal',at:now,signal:{name:'Bow-Tie',number:10,profit:'0.1'},rates:{RUB:'81'}};
