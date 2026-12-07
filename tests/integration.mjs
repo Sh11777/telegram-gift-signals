@@ -9,7 +9,7 @@ const scratch=dirname(fileURLToPath(import.meta.url));
 const run=mkdtempSync(join(tmpdir(),'gift-signals-test-')),dir=join(run,'data');
 mkdirSync(dir);
 mkdirSync(join(run,'app'));
-for (const name of ['scanner.mjs','market.mjs','portals.mjs','telegram.mjs','demo.mjs','settings.json',
+for (const name of ['scanner.mjs','uptime.mjs','market.mjs','portals.mjs','telegram.mjs','demo.mjs','settings.json',
   'cross-market.mjs','public-market.mjs','external-sources.mjs','chat-feed.mjs','group-reader.mjs','telegram-market.mjs','swift.mjs','stats.mjs','gift-history.mjs','getgems-onchain.mjs','scan-control.mjs']) {
   copyFileSync(join(dirname(scratch),name),join(run,'app',name));
 }

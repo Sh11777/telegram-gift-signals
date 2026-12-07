@@ -94,18 +94,20 @@ function windowLabel(hours,now){
   return hours+' ч · '+stamp(start)+'–'+stamp(now);
 }
 
-function historyPeriod(start, now) {
+function historyPeriod(start, now, duration) {
   if (!Number.isFinite(start)) return 'Сигналов пока нет.';
   const date = new Intl.DateTimeFormat('ru-RU', {
     timeZone:'Europe/Moscow', day:'2-digit', month:'2-digit', year:'numeric',
     hour:'2-digit', minute:'2-digit', hourCycle:'h23'
   }).format(start);
-  const minutes = Math.floor((now-start)/60000);
+  if(!duration)return 'С '+date+' МСК · время работы неизвестно';
+  const {ms,estimated}=duration(start,now);
+  const minutes = Math.floor(ms/60000);
   const parts = [Math.floor(minutes/1440)+' дн.', Math.floor(minutes/60)%24+' ч', minutes%60+' мин'];
-  return 'С '+date+' МСК · '+(parts.filter(p=>!p.startsWith('0 ')).join(' ') || 'меньше минуты');
+  return 'С '+date+' МСК · в работе '+(estimated?'≈ ':'')+(parts.filter(p=>!p.startsWith('0 ')).join(' ') || 'меньше минуты');
 }
 
-export async function spreadStats(history, rates = {}, now = Date.now()) {
+export async function spreadStats(history, rates = {}, now = Date.now(),duration) {
   const all = new Map(), recent = new Map(), daily = new Map();
   let firstAt = Infinity;
   let lastRub = 0n, lastRateAt = -Infinity;
@@ -126,7 +128,7 @@ export async function spreadStats(history, rates = {}, now = Date.now()) {
   const hourLine = totalLine(windowLabel(1,now), recent, fallbackRate);
   const dayLine = totalLine(windowLabel(24,now), daily, fallbackRate);
   const allLine = totalLine('За всё время', all, fallbackRate);
-  const lines=['📊 Статистика · МСК · до сборов за перенос',hourLine.text,dayLine.text,allLine.text,historyPeriod(firstAt,now)];
+  const lines=['📊 Статистика · МСК · до сборов за перенос',hourLine.text,dayLine.text,allLine.text,historyPeriod(firstAt,now,duration)];
   if(all.size){
     const periods=[recent,daily,all];
     lines.push('','Покупка · час/сутки/всё время',breakdown(periods,'ask'),

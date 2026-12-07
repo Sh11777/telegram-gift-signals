@@ -13,6 +13,7 @@ import {pair, personalBot, signalButtons} from './telegram.mjs';
 import {spreadStats} from './stats.mjs';
 import {eventGiftKey, giftNotifications} from './gift-history.mjs';
 import {scanControl,watchRestart} from './scan-control.mjs';
+import {activeTime} from './uptime.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -128,6 +129,8 @@ async function main() {
   const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir) : null;
   let running = true;
   const scanning=mode==='watch'?scanControl(dir):{enabled:true,revision:0};
+  const uptime=mode==='watch'?activeTime(dir,scanning.enabled):null;
+  let updating=false;
   let inFlightAlert=Promise.resolve(), lastScanError='';
   const sendNotice=(key,text,buttons,allowed)=>{
     const job=inFlightAlert.then(()=>allowed()?notices.send(key,()=>bot.send(text,buttons)):false);
@@ -135,8 +138,8 @@ async function main() {
     return job;
   };
   const controls={
-    async start(){refreshSettings();scanning.set(true);lastScanError='';console.log('Управление · поиск запущен.');},
-    async stop(){scanning.set(false);external.pause();await inFlightAlert;console.log('Управление · поиск остановлен; Telegram остаётся на связи.');},
+    async start(){refreshSettings();scanning.set(true);uptime.set(true);lastScanError='';console.log('Управление · поиск запущен.');},
+    async stop(){scanning.set(false);uptime.set(false);external.pause();await inFlightAlert;console.log('Управление · поиск остановлен; Telegram остаётся на связи.');},
   };
   process.once('SIGINT',() => { running=false; });
   let lastScan = null;
@@ -181,7 +184,7 @@ async function main() {
     return 'Расчёт на момент сигнала\n'+e.text;
   }
   if (bot) void bot.listen(manual,() => running,status,liveBid,importPost,details,
-    () => spreadStats(history(),cat?.rates),controls);
+    () => spreadStats(history(),cat?.rates,Date.now(),uptime.duration),controls);
   const seenAsk=ask=>notices.has(eventGiftKey({type:'lead',collection:ask.collection,number:ask.number,askUrl:ask.url}));
   async function reportLeads(c,result,visit,allowed) {
     if(!allowed())return;
@@ -257,6 +260,7 @@ async function main() {
   const visits = new Map();
   const cancelRestart=mode==='watch'?watchRestart(dir,()=>{
     console.log('Фоновый перезапуск · завершаю текущую проверку.');
+    updating=true;
     running=false;
   }):()=>{};
   try {
@@ -344,6 +348,6 @@ async function main() {
       }
       if (mode === 'watch' && allowed()) await sleep(cfg.pauseBetweenCyclesSeconds*1000);
     } while (mode === 'watch' && running);
-  } finally { running=false;cancelRestart();external.close(); }
+  } finally { running=false;cancelRestart();uptime?.close(updating);external.close(); }
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });

@@ -69,3 +69,21 @@ test('A provider rate limit pauses subsequent requests',async()=>{
   const reader=getgemsOnchain(async()=>{calls++;return new Response('',{status:429,headers:{'retry-after':'90'}});});
   await assert.rejects(reader.read(),/429/);await assert.rejects(reader.read(),/пауза/);assert.equal(calls,1);
 });
+
+test('Getgems follows the TON cursor, confirms the older sale and ignores duplicates',async()=>{
+  const event={type:'nft_put_on_sale',success:true,details:{nft_item:itemId,sale_address:saleId}};
+  let pages=0;
+  const reader=getgemsOnchain(async url=>{
+    const u=new URL(url);
+    if(u.pathname.endsWith('/actions')){
+      pages++;
+      if(pages===1)return Response.json({actions:[],next_cursor:'cursor+/='});
+      assert.equal(u.searchParams.get('cursor'),'cursor+/=');
+      return Response.json({actions:[event,event],next_cursor:'more'});
+    }
+    if(u.pathname.endsWith('/_bulk'))return Response.json({nft_items:[item]});
+    return Response.json({nft_sales:[contract],address_book:book});
+  });
+  const rows=await reader.read();
+  assert.equal(pages,2);assert.equal(rows.length,1);assert.equal(rows[0].id,itemId);
+});

@@ -50,9 +50,10 @@ test('rolling day excludes its left boundary and reports elapsed time since the 
   assert.match(text,/1 ч · [^\n]+ · 0,1 TON/);
   assert.match(text,/24 ч · [^\n]+ · 0,3 TON \(≈ 30,00 ₽\)/);
   assert.match(text,/За всё время · 3 TON/);
-  assert.match(text,/С 02\.12\.2026, 01:05 МСК · 2 дн\. 1 ч 7 мин/);
+  assert.match(text,/С 02\.12\.2026, 01:05 МСК · время работы неизвестно/);
+  assert.match(await spreadStats([gift(start,'2')],{},end,()=>({ms:hour+120000,estimated:true})),/в работе ≈ 1 ч 2 мин/);
   assert.match(await spreadStats([],{},end),/Сигналов пока нет/);
-  assert.match(await spreadStats([gift(end,'1')],{},end),/меньше минуты/);
+  assert.match(await spreadStats([gift(end,'1')],{},end,()=>({ms:0})),/меньше минуты/);
 });
 const first = {type:'lead',at:10,currency:'GRAM',room:'0.3',
   text:'Предварительная связка · Bow Tie #10\nКурс Portals на 09:14 МСК · 1 GRAM ≈ 80,5 ₽'};

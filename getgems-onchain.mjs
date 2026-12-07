@@ -65,20 +65,37 @@ export function getgemsOnchain(request=fetch) {
     const byId=new Map(nft_sales.map(c=>[address(c.address),c]));
     return active.map(i=>getgemsQuote(i,byId.get(address(i.sale.address)),address_book,Date.now())).filter(Boolean);
   }
-  return {
-    async read() {
-      const {actions}=await json(center+'/actions?action_type=nft_put_on_sale&sort=desc&limit=100');
+  const actionsUrl=center+'/actions?action_type=nft_put_on_sale&sort=desc&limit=100';
+  async function page({actions,next_cursor},seen) {
       if (!Array.isArray(actions)) throw Error('Неверный формат ленты TON Center');
       const contracts=new Map();
       for (const e of actions) {
         const nft=address(e.details?.nft_item), sale=address(e.details?.sale_address);
-        if (e.type==='nft_put_on_sale' && e.success===true && nft && sale && !contracts.has(nft)) contracts.set(nft,sale);
+        if (e.type==='nft_put_on_sale' && e.success===true && nft && sale && !seen.has(nft)){
+          contracts.set(nft,sale);
+          seen.add(nft);
+        }
       }
-      if (!contracts.size) return [];
+      if (!contracts.size) return {rows:[],next_cursor};
       const {nft_items}=await json(nftApi+'/_bulk',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({account_ids:[...contracts.keys()]})});
       if (!Array.isArray(nft_items)) throw Error('Неверный формат карточек TonAPI');
-      return verified(nft_items.filter(i=>contracts.has(address(i.address)) && contracts.get(address(i.address))===address(i.sale?.address)));
+      const rows=await verified(nft_items.filter(i=>contracts.has(address(i.address)) && contracts.get(address(i.address))===address(i.sale?.address)));
+      return {rows,next_cursor};
+  }
+  return {
+    async read() {
+      const seen=new Set();
+      const {rows,next_cursor}=await page(await json(actionsUrl),seen);
+      if(typeof next_cursor==='string' && next_cursor.length && next_cursor.length<=2048){
+        try{
+          const older=await page(await json(actionsUrl+'&cursor='+encodeURIComponent(next_cursor)),seen);
+          rows.push(...older.rows);
+        }catch(err){
+          console.error('Getgems · вторая страница недоступна: '+err.message);
+        }
+      }
+      return rows;
     },
     async current(quote) {
       const id=address(quote.id);
