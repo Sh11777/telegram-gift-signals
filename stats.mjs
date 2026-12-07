@@ -20,20 +20,25 @@ function sourceOf(e,side) {
   return value==='Рынок Telegram'?'Telegram':value;
 }
 
-function breakdown(gifts,side) {
+function breakdown(periods,side) {
   const counts=new Map();
-  for(const row of gifts.values())counts.set(row[side],1+(counts.get(row[side])??0));
-  const sorted=[...counts].sort(([a,x],[b,y])=>y-x || a.localeCompare(b,'ru'));
-  const parts=[];
-  let remaining=gifts.size;
-  for(const [name,count] of sorted){
-    const label=name+' — '+count;
-    if(parts.join(', ').length+label.length>480)break;
-    parts.push(label);
-    remaining-=count;
+  periods.forEach((gifts,i)=>{
+    for(const row of gifts.values()){
+      const name=row[side];
+      if(!counts.has(name))counts.set(name,[0,0,0]);
+      counts.get(name)[i]++;
+    }
+  });
+  const sorted=[...counts].sort(([a,x],[b,y])=>y[2]-x[2] || a.localeCompare(b,'ru'));
+  const lines=[],rest=periods.map(p=>p.size);
+  for(const [name,values] of sorted){
+    const label=name+' · '+values.join('/');
+    if(lines.join('\n').length+label.length>1550)break;
+    lines.push(label);
+    values.forEach((v,i)=>rest[i]-=v);
   }
-  if(remaining)parts.push('Остальные — '+remaining);
-  return parts.join(', ');
+  if(rest.some(Boolean))lines.push('Остальные · '+rest.join('/'));
+  return lines.join('\n');
 }
 
 function spreadOf(e) {
@@ -77,9 +82,16 @@ function totalLine(title, gifts, fallbackRate) {
   const cents = (rubNumerator * 100n + one * one / 2n) / (one * one);
   const rub = missingRub ? 'курс ₽ недоступен' : '≈ ' + grouped.format(cents / 100n) + ',' + String(cents % 100n).padStart(2,'0') + ' ₽';
   const rest = [...other].map(([currency, value]) => ' + ' + local(value) + ' ' + currency).join('');
-  const lines=[title + ' · ' + local(ton) + ' TON (' + rub + ')' + rest + ' · сигналов ' + gifts.size];
-  if(gifts.size)lines.push('Покупка · '+breakdown(gifts,'ask'),'Продажа · '+breakdown(gifts,'bid'));
-  return {text:lines.join('\n'),usedFallback};
+  const text=title + ' · ' + local(ton) + ' TON (' + rub + ')' + rest + ' · сигналов ' + gifts.size;
+  return {text,usedFallback};
+}
+
+const timeMSK=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const dateMSK=new Intl.DateTimeFormat('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit'});
+function windowLabel(hours,now){
+  const start=now-hours*hour;
+  const stamp=t=>(dateMSK.format(start)===dateMSK.format(now)?'':dateMSK.format(t)+' ')+timeMSK.format(t);
+  return hours+' ч · '+stamp(start)+'–'+stamp(now);
 }
 
 function historyPeriod(start, now) {
@@ -111,12 +123,15 @@ export async function spreadStats(history, rates = {}, now = Date.now()) {
     if (spread.at > now - hour) rememberFirst(recent, spread);
   }
   const fallbackRate = ratePerGram('RUB', rates) || lastRub;
-  const hourLine = totalLine('Последние 60 минут', recent, fallbackRate);
-  const dayLine = totalLine('Последние 24 часа', daily, fallbackRate);
+  const hourLine = totalLine(windowLabel(1,now), recent, fallbackRate);
+  const dayLine = totalLine(windowLabel(24,now), daily, fallbackRate);
   const allLine = totalLine('За всё время', all, fallbackRate);
-  const lines = ['📊 Статистика · теоретический заработок','', hourLine.text,'', dayLine.text,'', allLine.text,
-    historyPeriod(firstAt, now),
-    'Первый сигнал на подарок за период. Дополнительные сборы за перенос могут уменьшить сумму.'];
-  if (hourLine.usedFallback || dayLine.usedFallback || allLine.usedFallback) lines.push('Для старых спредов без курса взят последний доступный курс ₽.');
+  const lines=['📊 Статистика · МСК · до сборов за перенос',hourLine.text,dayLine.text,allLine.text,historyPeriod(firstAt,now)];
+  if(all.size){
+    const periods=[recent,daily,all];
+    lines.push('','Покупка · час/сутки/всё время',breakdown(periods,'ask'),
+      '','Продажа · час/сутки/всё время',breakdown(periods,'bid'));
+  }
+  if(hourLine.usedFallback || dayLine.usedFallback || allLine.usedFallback)lines.push('Если курса нет, взят последний курс.');
   return lines.join('\n');
 }

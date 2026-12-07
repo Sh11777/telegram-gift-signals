@@ -59,9 +59,10 @@ try {
   const summaries=messages().filter(m=>m.text.startsWith('📊 Статистика'));
   assert.equal(summaries.length,3);
   assert.match(summaries.at(-1).text,/За всё время · 8,2 TON \(≈ 820,00 ₽\)/);
-  assert.match(summaries.at(-1).text,/Покупка · MRKT через Bubble — 1, Portals — 1\nПродажа · Portals — 2/);
+  assert.ok(summaries.at(-1).text.includes('MRKT через Bubble · 1/1/1'));
+  assert.ok(summaries.at(-1).text.includes('Продажа · час/сутки/всё время\nPortals · 2/2/2'));
   for(const summary of summaries){
-    assert.match(summary.text,/Последние 60 минут[\s\S]+Последние 24 часа[\s\S]+За всё время/);
+    assert.match(summary.text,/1 ч[\s\S]+24 ч[\s\S]+За всё время/);
     assert.match(summary.text,/МСК · |Сигналов пока нет/);
     assert.equal(summary.reply_markup.keyboard[0][0].text,'▶️ Запустить');
     assert.equal(summary.reply_markup.keyboard[0][1].text,'⏹ Остановить');
