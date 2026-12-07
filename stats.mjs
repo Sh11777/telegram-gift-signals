@@ -6,6 +6,36 @@ const one = units('1');
 const local = n => display(n).replace('.', ',');
 const grouped = new Intl.NumberFormat('ru-RU', {useGrouping:true});
 
+function sourceOf(e,side) {
+  if(e.type==='signal')return 'Portals';
+  const pattern=side==='ask'?/^Купить · (.+?) · \d/m:/^(?:Заявка на покупку|Продать) · (.+?) · \d/m;
+  const stored=e[side+'Source'];
+  const value=typeof stored==='string' && stored.trim()?stored.trim():pattern.exec(e.text||'')?.[1];
+  if(!value || value.length>80 || /[\r\n]/.test(value))return 'Неизвестно';
+  if(value==='Bubble · Bubble')return 'Bubble';
+  if(value.startsWith('Bubble · ')){
+    const market=value.slice('Bubble · '.length);
+    return ({'Telegram market':'Telegram',telegram_onchain:'Telegram в TON','On-chain (TON)':'Блокчейн TON'}[market]??market)+' через Bubble';
+  }
+  return value==='Рынок Telegram'?'Telegram':value;
+}
+
+function breakdown(gifts,side) {
+  const counts=new Map();
+  for(const row of gifts.values())counts.set(row[side],1+(counts.get(row[side])??0));
+  const sorted=[...counts].sort(([a,x],[b,y])=>y-x || a.localeCompare(b,'ru'));
+  const parts=[];
+  let remaining=gifts.size;
+  for(const [name,count] of sorted){
+    const label=name+' — '+count;
+    if(parts.join(', ').length+label.length>480)break;
+    parts.push(label);
+    remaining-=count;
+  }
+  if(remaining)parts.push('Остальные — '+remaining);
+  return parts.join(', ');
+}
+
 function spreadOf(e) {
   let value, currency;
   let rubRate = ratePerGram('RUB', e.rates);
@@ -22,7 +52,7 @@ function spreadOf(e) {
   const key = eventGiftKey(e);
   if (!key || !currency || !/^\d+(?:\.\d{1,9})?$/.test(String(value))) return null;
   const amount = units(value);
-  return amount > 0n ? {key, amount, currency, rubRate, at:e.at} : null;
+  return amount > 0n ? {key, amount, currency, rubRate, at:e.at,ask:sourceOf(e,'ask'),bid:sourceOf(e,'bid')} : null;
 }
 
 function rememberFirst(gifts, spread) {
@@ -47,7 +77,9 @@ function totalLine(title, gifts, fallbackRate) {
   const cents = (rubNumerator * 100n + one * one / 2n) / (one * one);
   const rub = missingRub ? 'курс ₽ недоступен' : '≈ ' + grouped.format(cents / 100n) + ',' + String(cents % 100n).padStart(2,'0') + ' ₽';
   const rest = [...other].map(([currency, value]) => ' + ' + local(value) + ' ' + currency).join('');
-  return {text:title + ' · ' + local(ton) + ' TON (' + rub + ')' + rest, usedFallback};
+  const lines=[title + ' · ' + local(ton) + ' TON (' + rub + ')' + rest + ' · сигналов ' + gifts.size];
+  if(gifts.size)lines.push('Покупка · '+breakdown(gifts,'ask'),'Продажа · '+breakdown(gifts,'bid'));
+  return {text:lines.join('\n'),usedFallback};
 }
 
 function historyPeriod(start, now) {
@@ -82,7 +114,7 @@ export async function spreadStats(history, rates = {}, now = Date.now()) {
   const hourLine = totalLine('Последние 60 минут', recent, fallbackRate);
   const dayLine = totalLine('Последние 24 часа', daily, fallbackRate);
   const allLine = totalLine('За всё время', all, fallbackRate);
-  const lines = ['📊 Статистика · теоретический заработок', hourLine.text, dayLine.text, allLine.text,
+  const lines = ['📊 Статистика · теоретический заработок','', hourLine.text,'', dayLine.text,'', allLine.text,
     historyPeriod(firstAt, now),
     'Первый сигнал на подарок за период. Дополнительные сборы за перенос могут уменьшить сумму.'];
   if (hourLine.usedFallback || dayLine.usedFallback || allLine.usedFallback) lines.push('Для старых спредов без курса взят последний доступный курс ₽.');

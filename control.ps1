@@ -33,6 +33,18 @@ try {
         Complete-Action $true 'Бот уже запущен. Вторая копия не требуется.'
         exit 0
     }
+    if ($Action -eq 'Restart' -and !$running -and (Test-WatcherLock) -and (Test-Path (Join-Path $dataDir 'restart-worker.json'))) {
+        $worker=Get-Content -Raw (Join-Path $dataDir 'restart-worker.json') | ConvertFrom-Json
+        $listener=Get-Content -Raw (Join-Path $dataDir 'listener-status.json') | ConvertFrom-Json
+        if (!$listener.workerRunning -or !$listener.instanceId -or !$worker.worker -or
+            [Math]::Abs(([DateTimeOffset]::UtcNow-[DateTimeOffset]::Parse([string]$listener.at)).TotalSeconds) -gt 25) {
+            throw 'Нет свежего подтверждения работы фонового обработчика.'
+        }
+        $request=@{worker=$worker.worker;listener=$listener.instanceId;at=[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()}
+        [IO.File]::WriteAllText((Join-Path $dataDir 'restart-request.json'),($request | ConvertTo-Json -Compress))
+        Complete-Action $true 'Запрос на перезапуск передан. Проверь смену процесса и журнал.'
+        exit 0
+    }
     if ($Action -in @('Stop','Restart') -and $running) {
         $info=Get-CimInstance Win32_Process -Filter "ProcessId=$($running.Id)"
         $workerPattern='(?i)(?:^|[\s"])'+[regex]::Escape((Join-Path $PSScriptRoot 'scanner.mjs'))+'"?\s+"?watch"?(?:\s|$)'

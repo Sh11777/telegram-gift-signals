@@ -12,7 +12,7 @@ import {demoApi} from './demo.mjs';
 import {pair, personalBot, signalButtons} from './telegram.mjs';
 import {spreadStats} from './stats.mjs';
 import {eventGiftKey, giftNotifications} from './gift-history.mjs';
-import {scanControl} from './scan-control.mjs';
+import {scanControl,watchRestart} from './scan-control.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -199,6 +199,7 @@ async function main() {
       const text=leadMessage(match,rates);
       leadTimes.set(code,{at:Date.now(),text});
       const event=record('lead',{code,text,askUrl:ask.url,bidUrl:bid.url,collection:ask.collection,number:ask.number,
+        askSource:ask.source,bidSource:bid.source,
         currency:match.currency,room:match.room,rates,notify:!!bot});
       if (bot) {
         try {
@@ -254,6 +255,10 @@ async function main() {
   if(bot)console.log('Пороги прибыли · ₽ '+display(cfg.minRub)+' · GRAM '+display(cfg.min)+' · % '+display(cfg.roi));
   let round = 0;
   const visits = new Map();
+  const cancelRestart=mode==='watch'?watchRestart(dir,()=>{
+    console.log('Фоновый перезапуск · завершаю текущую проверку.');
+    running=false;
+  }):()=>{};
   try {
     do {
       if(!scanning.enabled){await sleep(250);continue;}
@@ -339,6 +344,6 @@ async function main() {
       }
       if (mode === 'watch' && allowed()) await sleep(cfg.pauseBetweenCyclesSeconds*1000);
     } while (mode === 'watch' && running);
-  } finally { running=false;external.close(); }
+  } finally { running=false;cancelRestart();external.close(); }
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });

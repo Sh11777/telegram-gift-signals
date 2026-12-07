@@ -1,5 +1,29 @@
-import {readFileSync,writeFileSync,mkdirSync,renameSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,renameSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
+
+// A request is only valid for one worker with a live Windows supervisor.
+export function watchRestart(dir,stop){
+  const worker=randomUUID();
+  const read=name=>JSON.parse(readFileSync(join(dir,name),'utf8').replace(/^\uFEFF/,''));
+  const state=join(dir,'restart-worker.json');
+  try {writeFileSync(state,JSON.stringify({worker,pid:process.pid}),{mode:0o600});}
+  catch {console.error('Фоновый перезапуск недоступен.');return ()=>{};}
+  const timer=setInterval(()=>{
+    if(!existsSync(join(dir,'restart-request.json')))return;
+    try{
+      const request=read('restart-request.json');
+      if(request.worker!==worker || !(Math.abs(Date.now()-request.at)<30000))return;
+      const listener=read('listener-status.json');
+      if(!listener.workerRunning || !listener.instanceId || listener.instanceId!==request.listener ||
+          !(Math.abs(Date.now()-Date.parse(listener.at))<25000))return;
+      clearInterval(timer);
+      stop();
+    }catch{} // Incomplete or stale requests never stop a scanner.
+  },1000);
+  timer.unref();
+  return ()=>clearInterval(timer);
+}
 
 export function scanControl(dir) {
   const file=join(dir,'scan-control.json');

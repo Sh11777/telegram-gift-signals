@@ -4,6 +4,28 @@ import {spreadStats} from './stats.mjs';
 
 const now = 8000000;
 const hour = 3600000;
+test('Источники считаются по первой связке в каждом окне, включая старый формат',async()=>{
+  const end=40*hour;
+  const row={type:'lead',collection:'Bear',number:1,currency:'GRAM',room:'1',rates:{RUB:'100'}};
+  const text=await spreadStats([
+    {...row,at:end,askSource:'Fragment',bidSource:'Getgems'},
+    {...row,at:end-2*hour,text:'Купить · Bubble · MRKT · 10 GRAM\nЗаявка на покупку · Portals · 11 GRAM'},
+    {...row,at:end-25*hour,text:'Купить · Bubble · Bubble · 5 TON\nПродать · Telegram @buyer · 6 TON'},
+    {...row,at:end+1,number:2,askSource:'Future'}
+  ],{},end);
+  assert.match(text,/Последние 60 минут[^\n]+сигналов 1\nПокупка · Fragment — 1\nПродажа · Getgems — 1/);
+  assert.match(text,/Последние 24 часа[^\n]+сигналов 1\nПокупка · MRKT через Bubble — 1\nПродажа · Portals — 1/);
+  assert.match(text,/За всё время[^\n]+сигналов 1\nПокупка · Bubble — 1\nПродажа · Telegram @buyer — 1/);
+  assert.doesNotMatch(text,/Future/);
+});
+test('Большое число каналов не переполняет сообщение, неизвестные источники учитываются',async()=>{
+  const events=Array.from({length:200},(_,i)=>({type:'lead',at:now,room:'1',currency:'TON',
+    collection:'Gift',number:i+1,askSource:'Telegram @seller_'+i,bidSource:'Telegram @buyer_'+i}));
+  const text=await spreadStats(events,{},now);
+  assert.ok(text.length<4096);
+  assert.match(text,/Остальные —/);
+  assert.match(await spreadStats([{...events[0],askSource:null}],{},now),/Покупка · Неизвестно — 1/);
+});
 test('rolling day excludes its left boundary and reports elapsed time since the first valid signal in Moscow',async()=>{
   const start=Date.UTC(2026,11,1,22,5), end=start+49*hour+7*60000;
   const gift=(at,room,number=1)=>({type:'lead',collection:'Gift',number,at,room,currency:'TON',rates:{RUB:'100'}});

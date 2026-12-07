@@ -43,7 +43,13 @@ try {
   assert.equal(messages().filter(m=>m.text.includes('\nКупить · ')).length,alerts);
   assert.equal(JSON.parse(readFileSync(join(dir,'scan-control.json'))).enabled,false);
   assert.ok(messages().every(m=>m.chat_id===9876));
-  watch.child.kill();await watch.done;
+  const worker=JSON.parse(readFileSync(join(dir,'restart-worker.json'))).worker;
+  writeFileSync(join(dir,'listener-status.json'),JSON.stringify({workerRunning:true,instanceId:'test',at:new Date().toISOString()}));
+  const restart=id=>writeFileSync(join(dir,'restart-request.json'),JSON.stringify({worker:id,listener:'test',at:Date.now()}));
+  restart('older-instance');await wait(1300);assert.equal(watch.child.exitCode,null);
+  restart(worker);
+  await until(()=>watch.child.exitCode!==null,'graceful background restart',12000);
+  assert.equal(watch.child.exitCode,0);
   writeFileSync(join(dir,'commands.jsonl'),'');
   const requestCount=rows('market-requests.jsonl').length;
   watch=start();send('ℹ️ Статус');
