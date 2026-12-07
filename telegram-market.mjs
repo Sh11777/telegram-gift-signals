@@ -38,7 +38,11 @@ export function telegramListingBook() {
     const live=rows.get(identity(q.venue,q.url))?.quote;
     return live && live.expiresAt>now?live:null;
   }
-  return {update,current,clear:()=>rows.clear(),list(now=Date.now()){
+  function conflicts(q){
+    const e=rows.get(identity(q.venue,q.url));
+    return !!e && e.at>=q.seenAt && (!e.quote || e.quote.price!==q.price || e.quote.currency!==q.currency);
+  }
+  return {update,current,conflicts,clear:()=>rows.clear(),list(now=Date.now()){
     const active=[];
     for(const [url,e] of rows) {
       if(now-e.at>=ttl) rows.delete(url);
@@ -86,7 +90,7 @@ export function telegramMarket(Socket=globalThis.WebSocket) {
     ws.onerror=()=>{if(socket===ws){ready=false;book.clear();socket=null;backoff();state='ошибка подключения';try{ws.close();}catch{}}};
     ws.onclose=()=>{if(socket===ws){ready=false;book.clear();socket=null;backoff();state='переподключение';}};
   }
-  return {connect,list:()=>ready?book.list():[],current:q=>ready?book.current(q):null,
+  return {connect,list:()=>ready?book.list():[],current:q=>ready?book.current(q):null,conflicts:book.conflicts,
     status:()=>{
       if(!ready)return state;
       const rows=book.list();

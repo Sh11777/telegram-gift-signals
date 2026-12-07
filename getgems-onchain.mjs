@@ -4,6 +4,9 @@ import {setTimeout as wait} from 'node:timers/promises';
 const center = 'https://toncenter.com/api/v3';
 const nftApi = 'https://tonapi.io/v2/nfts';
 const market = '0:584ee61b2dff0837116d0fcb5078d93964bcbe9c05fd6a141b1bfca5d6a43e18';
+// Both venues use the getgems_sale contract format. Resolve the venue by its address.
+const marketapp = '0:9a9cb80adfbd1662f5108766d73355ac2c03304fda1d25a479670e34efcd72b3';
+const venues=new Map([[market,'Getgems'],[marketapp,'Marketapp']]);
 const address = v => typeof v === 'string' && /^0:[0-9a-f]{64}$/i.test(v) ? v.toLowerCase() : null;
 const friendly = v => typeof v === 'string' && /^EQ[A-Za-z0-9_-]{46}$/.test(v);
 
@@ -11,14 +14,14 @@ function giftSale(item) {
   const sale=item?.sale;
   return item?.verified === true && item.trust === 'whitelist' && item.approved_by?.includes('getgems') &&
     address(item.address) && address(item.collection?.address) && address(sale?.address) &&
-    address(sale.market?.address) === market && address(item.owner?.address) === address(sale.address) &&
+    venues.has(address(sale.market?.address)) && address(item.owner?.address) === address(sale.address) &&
     sale.price?.currency_type === 'native' && sale.price.decimals === 9 &&
     typeof sale.price.value === 'string' && /^[1-9]\d*$/.test(sale.price.value);
 }
 
 export function getgemsQuote(item, contract, book, now) {
   if (!giftSale(item) || contract?.type !== 'getgems_sale' || contract.details?.is_complete !== false ||
-      address(contract.address) !== address(item.sale.address) || address(contract.marketplace_address) !== market ||
+      address(contract.address) !== address(item.sale.address) || address(contract.marketplace_address) !== address(item.sale.market.address) ||
       address(contract.nft_address) !== address(item.address) || contract.details.full_price !== item.sale.price.value) return null;
   const nft=contract.nft_item, metadata=item.metadata;
   const title=/^(.+?) #([1-9]\d{0,8})$/.exec(metadata?.name || '');
@@ -34,10 +37,11 @@ export function getgemsQuote(item, contract, book, now) {
     if (['Model','Backdrop','Symbol'].includes(attr.trait_type) && typeof attr.value === 'string')
       traits[attr.trait_type.toLowerCase()]=attr.value;
   }
-  return {side:'ask',source:'Getgems (блокчейн TON)',venue:'getgems',feed:'getgems-onchain',
+  const platform=venues.get(address(contract.marketplace_address));
+  return {side:'ask',source:platform+' (блокчейн TON)',venue:platform.toLowerCase(),feed:'ton-sale',
     id:address(item.address),saleId:address(item.sale.address),collection:title[1],number:Number(title[2]),
     traits,price:display(BigInt(contract.details.full_price)),currency:'TON',seenAt:now,
-    url:'https://getgems.io/nft/'+collection+'/'+gift};
+    url:platform==='Marketapp'?'https://marketapp.org/nft/'+gift+'/':'https://getgems.io/nft/'+collection+'/'+gift};
 }
 
 export function getgemsOnchain(request=fetch) {
@@ -56,12 +60,12 @@ export function getgemsOnchain(request=fetch) {
     return r.json();
   }
   async function verified(items) {
-    const active=items.filter(giftSale);
+    const active=items.filter(i=>giftSale(i) && /^.+? #[1-9]\d{0,8}$/.test(i.metadata?.name??''));
     if (!active.length) return [];
     const params=new URLSearchParams(active.map(i=>['address',i.sale.address]));
     params.set('limit',String(active.length));
     const {nft_sales,address_book}=await json(center+'/nft/sales?'+params);
-    if (!Array.isArray(nft_sales) || !address_book) throw Error('Неверный формат контрактов Getgems');
+    if (!Array.isArray(nft_sales) || !address_book) throw Error('Неверный формат контрактов TON');
     const byId=new Map(nft_sales.map(c=>[address(c.address),c]));
     return active.map(i=>getgemsQuote(i,byId.get(address(i.sale.address)),address_book,Date.now())).filter(Boolean);
   }
@@ -92,7 +96,7 @@ export function getgemsOnchain(request=fetch) {
           const older=await page(await json(actionsUrl+'&cursor='+encodeURIComponent(next_cursor)),seen);
           rows.push(...older.rows);
         }catch(err){
-          console.error('Getgems · вторая страница недоступна: '+err.message);
+          console.error('TON · вторая страница недоступна: '+err.message);
         }
       }
       return rows;
@@ -103,7 +107,7 @@ export function getgemsOnchain(request=fetch) {
       const item=await json(nftApi+'/'+id);
       if (address(item.address)!==id || address(item.sale?.address)!==quote.saleId) return null;
       const [fresh]=await verified([item]);
-      return fresh && fresh.url===quote.url && fresh.number===quote.number && fresh.collection===quote.collection ? fresh : null;
+      return fresh && fresh.venue===quote.venue && fresh.url===quote.url && fresh.number===quote.number && fresh.collection===quote.collection ? fresh : null;
     },
   };
 }

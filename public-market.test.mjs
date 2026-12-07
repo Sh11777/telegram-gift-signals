@@ -78,6 +78,12 @@ test('Bubble retains the upstream timestamp, originating market and exact listin
     <table>${row}${row.replace('t.me/bubbl/','other.test/bubbl/')}</table>
     <h2>Recent sales</h2><table>${row}</table><p>Last update: 2026-01-03 14:29 UTC.</p>`;
   const quotes = await readBubbleCollection('Myth Mask',async()=>new Response(html));
+  for(const [label,venue] of [['Gates Market','gates'],['Marketapp','marketapp'],['Pixel Market','pixel'],['Disintar','disintar'],['Major','major']]){
+    const rows=await readBubbleCollection('Myth Mask',async()=>new Response(html.replaceAll('MRKT',label)));
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].venue,venue);
+    assert.equal(rows[0].side,'ask');
+  }
   assert.deepEqual(quotes,[{side:'ask',source:'Bubble · MRKT',venue:'mrkt',collection:'Myth Mask',
     number:70,traits:{model:'Gala',backdrop:'Light Blue'},price:'12.01',currency:'GRAM',
     url:'https://t.me/bubbl/app?startapp=gift-8409',seenAt:Date.UTC(2026,0,3,14,29)}]);

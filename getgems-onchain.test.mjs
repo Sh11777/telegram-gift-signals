@@ -4,6 +4,7 @@ import {getgemsOnchain,getgemsQuote} from './getgems-onchain.mjs';
 
 const itemId='0:'+'a'.repeat(64), saleId='0:'+'b'.repeat(64), collectionId='0:'+'c'.repeat(64);
 const marketplace='0:584ee61b2dff0837116d0fcb5078d93964bcbe9c05fd6a141b1bfca5d6a43e18';
+const ma='0:9a9cb80adfbd1662f5108766d73355ac2c03304fda1d25a479670e34efcd72b3';
 const item={
   address:itemId,verified:true,approved_by:['getgems'],trust:'whitelist',owner:{address:saleId},
   collection:{address:collectionId},metadata:{name:'Toy Bear #17',attributes:[{trait_type:'Model',value:'Ruby'}]},
@@ -20,6 +21,19 @@ const book={
   [itemId]:{user_friendly:'EQ'+'A'.repeat(46)},
   [collectionId]:{user_friendly:'EQ'+'B'.repeat(46)},
 };
+
+test('Marketapp needs two matching marketplace addresses and uses its own NFT link',()=>{
+  const m={...item,sale:{...item.sale,market:{address:ma}}};
+  const sale={...contract,marketplace_address:ma};
+  const q=getgemsQuote(m,sale,book,100);
+  assert.equal(q.venue,'marketapp');
+  assert.equal(q.feed,'ton-sale');
+  assert.equal(q.url,'https://marketapp.org/nft/'+book[itemId].user_friendly+'/');
+  assert.equal(getgemsQuote(m,contract,book,100),null);
+  assert.equal(getgemsQuote(item,sale,book,100),null);
+  assert.equal(getgemsQuote(m,{...sale,details:{...sale.details,is_complete:true}},book,100),null);
+  assert.equal(getgemsQuote({...m,metadata:{name:'example.ton'}},sale,book,100),null);
+});
 
 test('Getgems accepts only a matching, open native TON sale of the original Telegram gift',()=>{
   const quote=(i=item,c=contract,b=book)=>getgemsQuote(i,c,b,1000);

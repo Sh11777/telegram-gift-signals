@@ -119,6 +119,8 @@ const bubbleVenues = new Map([
   ['MRKT','mrkt'],['Bubble','bubble'],['Portals','portals'],['Getgems','getgems'],
   ['On-chain (TON)','onchain'],['Telegram market','telegram'],['Telegram','telegram'],
   ['telegram_onchain','telegram_onchain'],['Laffka','laffka'],['Fragment','fragment'],
+  ['Marketapp','marketapp'],['MarketApp','marketapp'],['Gates Market','gates'],['Gates','gates'],
+  ['Major','major'],['Pixel Market','pixel'],['Disintar','disintar'],
 ]);
 
 export async function readBubbleCollection(collectionName, request = fetch) {

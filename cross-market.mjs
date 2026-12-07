@@ -190,7 +190,7 @@ export function leadMessage(m,rates) {
   const instructions = ['Подтвердить актуальность заявки, способ передачи, сроки и оставшиеся сборы у обеих сторон.'];
   if (ask.source.startsWith('Bubble')) instructions.push('Bubble показывает плату за ранний вывод в приложении. Для сделки сейчас сверь её и итоговую цену покупки с указанным остатком.');
   if (ask.source==='Fragment') instructions.push('Проверить сеть, доступность и стоимость переноса подарка с Fragment.');
-  if (ask.feed==='getgems-onchain' && bid.source==='Portals') instructions.push('Проверить перевод NFT через Fragment в Telegram, возможность сразу отправить подарок в Portals и стоимость обоих переводов.');
+  if (ask.feed==='ton-sale' && bid.source==='Portals') instructions.push('Проверить перевод NFT через Fragment в Telegram, возможность сразу отправить подарок в Portals и стоимость обоих переводов.');
   if (ask.source==='Portals') instructions.push('В расчёт включён вывод подарка из Portals в Telegram за 0,35 GRAM.');
   const observed = q => new Date(q.seenAt).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const terms=Object.entries(bid.traits).map(([k,v])=>k+' = '+[].concat(v).join(' / ')).join(', ');

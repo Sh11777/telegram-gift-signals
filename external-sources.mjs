@@ -6,6 +6,9 @@ import {telegramMarket} from './telegram-market.mjs';
 import {groupReader} from './group-reader.mjs';
 import {getgemsOnchain} from './getgems-onchain.mjs';
 import {units} from './market.mjs';
+import {ygiftMarket} from './ygift.mjs';
+
+const tonCounts=rows=>['Getgems','Marketapp'].map(name=>name+' '+rows.filter(q=>q.venue===name.toLowerCase()).length).join(', ');
 
 // Old bids only prioritize work. crossForCollection fetches live orders before emitting a match.
 export function liveCandidates() {
@@ -49,9 +52,10 @@ export function externalSources() {
   const swift=process.env.GIFT_SWIFT_KEY ? swiftMarket(process.env.GIFT_SWIFT_KEY) : null;
   const native=telegramMarket(), groups=groupReader();
   const onchain=getgemsOnchain();
+  const ygift=ygiftMarket();
   const feeds = [
     {name:'Fragment',read:readMarketQuotes,rows:[]},
-    {name:'Getgems · продажи в блокчейне TON',read:onchain.read,rows:[]},
+    {name:'Продажи TON',read:onchain.read,rows:[],ton:true},
     {name:'публичные Telegram-объявления',read:readChatQuotes,rows:[]},
   ];
   if (groups.enabled) feeds.push({name:'Три OTC-чата',read:groups.read,rows:[]});
@@ -66,10 +70,10 @@ export function externalSources() {
   const live=liveCandidates();
   return {add,pendingNames,remember:live.remember,
     candidate:(cfg,rates,seen)=>live.next([...native.list(),...feeds.flatMap(f=>f.rows)
-      .filter(q=>q.feed==='getgems-onchain').map(q=>({...q,expiresAt:q.seenAt+90000}))],cfg,rates,seen),
+      .filter(q=>q.feed==='ton-sale').map(q=>({...q,expiresAt:q.seenAt+90000}))],cfg,rates,seen),
     close(){native.close();groups.close();},pause(){native.close();groups.close();live.clear();next=0;},
     status() {
-      return [...feeds.map(f=>f.name+' — '+(f.error?'ошибка чтения':!f.at?'ожидает чтения':f.rows.length+' котировок')),
+      return [...feeds.map(f=>f.name+' — '+(f.error?'ошибка чтения':!f.at?'ожидает чтения':f.ton?tonCounts(f.rows):f.rows.length+' котировок')),
         'Данные https://see.tg — '+native.status(),
         'OTC-чаты — '+groups.status(),
         'Sales Tracker — ручной поиск: https://salestracker.tg/deals',
@@ -85,7 +89,8 @@ export function externalSources() {
       await Promise.all(feeds.map(async f=>{
         try {
           f.rows=await f.read();
-          for (const q of f.rows) if (q.source.startsWith('Telegram @') || q.feed==='getgems-onchain') {
+          if(f.ton)console.log('Продажи TON · '+tonCounts(f.rows));
+          for (const q of f.rows) if (q.source.startsWith('Telegram @') || q.feed==='ton-sale') {
             notice(q);
             if (!portalNames.has(collectionKey(q.collection))) pendingNames.set(collectionKey(q.collection),q.collection);
           }
@@ -104,6 +109,7 @@ export function externalSources() {
       const local = await Promise.all([
         ['Fragment по коллекции',readFragmentCollection],
         ['Bubble по коллекции',readBubbleCollection],
+        ['Ygift · свежие лоты Telegram',ygift.read],
       ].map(async ([provider,read])=>{
         try {
           const rows=await read(name);
@@ -130,9 +136,14 @@ export function externalSources() {
       return quotes;
     },
     checker() {
-      const books=new Map(), checkedNfts=new Map(), bubble=new Map();
+      const books=new Map(), checkedNfts=new Map(), bubble=new Map(), checkedYgift=new Map();
       return async q=>{
-        if (q.feed==='getgems-onchain') {
+        if(q.feed==='ygift'){
+          if(!checkedYgift.has(q.url))checkedYgift.set(q.url,ygift.current(q));
+          const fresh=await checkedYgift.get(q.url);
+          return fresh && !native.conflicts(fresh)?fresh:null;
+        }
+        if (q.feed==='ton-sale') {
           if (!checkedNfts.has(q.id)) checkedNfts.set(q.id,onchain.current(q));
           return checkedNfts.get(q.id);
         }
