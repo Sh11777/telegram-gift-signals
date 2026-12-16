@@ -255,7 +255,7 @@ async function main() {
     for (const [id,e] of recent) if (Date.now()-e.at > 86400000) recent.delete(id);
   }
   console.log(demo ? 'ДЕМО · учебные цены, без сети и записи в журнал.' :
-    'Portals · только чтение · ' + (bot ? 'терминал и личный Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
+    'Portals · только чтение · ' + (bot ? 'терминал и Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
   if(bot)console.log('Минимум в ₽ · Portals '+display(cfg.minRub)+' · внешние связки '+display(crossSettings(cfg).minRub));
   let round = 0;
   const visits = new Map();
@@ -352,3 +352,4 @@ async function main() {
   } finally { running=false;cancelRestart();uptime?.close(updating);external.close(); }
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });
+

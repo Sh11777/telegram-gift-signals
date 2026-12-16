@@ -6,7 +6,14 @@ import {collectionLink,sleep} from './portals.mjs';
 const collectionButton = id => ({text:'Коллекция в Portals',url:collectionLink(id)});
 const statsButton = '📊 Статистика';
 const startButton = '▶️ Запустить', stopButton = '⏹ Остановить', statusButton = 'ℹ️ Статус';
+const unsubscribeButton = '🔕 Отключить уведомления';
 const keyboard = {keyboard:[[{text:startButton},{text:stopButton}],[{text:statsButton},{text:statusButton}]],resize_keyboard:true,is_persistent:true};
+const publicKeyboard = {keyboard:[[{text:unsubscribeButton}]],resize_keyboard:true,is_persistent:true};
+const publicCommands = [
+  {command:'start',description:'Подписаться на общие сигналы'},
+  {command:'stop',description:'Отключить сигналы'},
+  {command:'status',description:'Проверить подписку'},
+];
 const commands = [
   {command:'start',description:'Запустить поиск подарков'},
   {command:'stop',description:'Остановить поиск; бот останется на связи'},
@@ -30,7 +37,8 @@ function telegramApi(token) {
     const data = await response.json().catch(() => ({}));
     if (!data.ok) throw Object.assign(Error('Telegram ' + method + ': HTTP ' + response.status +
       (response.status === 409 ? '. У бота уже работает другой обработчик сообщений или webhook.' : '')),
-      {telegramRejected:data.ok === false && data.error_code >= 400 && data.error_code < 500});
+      {telegramRejected:data.ok === false && data.error_code >= 400 && data.error_code < 500,
+        telegramCode:data.error_code,retryAfter:data.parameters?.retry_after});
     return data.result;
   };
 }
@@ -67,9 +75,63 @@ export async function personalBot(token, dir) {
   catch { throw Error('Для Telegram сначала выполни start.cmd telegram.'); }
   const me = await tg('getMe');
   if (me.id !== target.bot) throw Error('Токен сменился. Повтори start.cmd telegram.');
-  const send = (text, buttons) => tg('sendMessage',{chat_id:target.chat,text,
-    link_preview_options:{is_disabled:true},reply_markup:buttons ? {inline_keyboard:buttons} : keyboard});
-  const sendCheck = reply => send(reply.text,reply.collectionId ? [[collectionButton(reply.collectionId)]] : undefined);
+  const subscribersFile=join(dir,'telegram-subscribers.json');
+  const subscribers=new Set([target.chat]);
+  try {
+    const saved=JSON.parse(readFileSync(subscribersFile,'utf8'));
+    if(saved.bot===me.id && Array.isArray(saved.chats)) {
+      for(const chat of saved.chats) if(Number.isSafeInteger(chat) && chat>0) subscribers.add(chat);
+    }
+  } catch {}
+  const saveSubscribers=()=>{
+    const tmp=subscribersFile+'.tmp';
+    writeFileSync(tmp,JSON.stringify({bot:me.id,chats:[...subscribers]}),{mode:0o600});
+    renameSync(tmp,subscribersFile);
+  };
+  saveSubscribers();
+  const sendChat=(chat,text,buttons,markup)=>tg('sendMessage',{chat_id:chat,text,
+    link_preview_options:{is_disabled:true},reply_markup:buttons ? {inline_keyboard:buttons} : markup});
+  const sendOwner=(text,buttons)=>sendChat(target.chat,text,buttons,keyboard);
+  const sendCheck=reply=>sendOwner(reply.text,reply.collectionId ? [[collectionButton(reply.collectionId)]] : undefined);
+  const send=async(text,buttons)=>{
+    let delivered=0,lastError;
+    const chats=[...subscribers];
+    for(let i=0;i<chats.length;i++) {
+      const chat=chats[i];
+      for(let attempt=0;attempt<3;attempt++) {
+        try {
+          await sendChat(chat,text,buttons,chat===target.chat ? keyboard : publicKeyboard);
+          delivered++;
+          break;
+        } catch(e) {
+          lastError=e;
+          if(e.telegramCode===429 && Number.isFinite(e.retryAfter) && attempt<2) {
+            await sleep((e.retryAfter+0.1)*1000);
+            continue;
+          }
+          if(e.telegramCode===403 || /chat not found/i.test(e.message)) {
+            subscribers.delete(chat);
+            saveSubscribers();
+          } else console.error('Уведомление Telegram не доставлено одному подписчику: '+e.message);
+          break;
+        }
+      }
+      if(i<chats.length-1) await sleep(40);
+    }
+    if(!delivered) throw lastError || Error('Нет активных подписчиков Telegram.');
+    return delivered;
+  };
+  const addSubscriber=chat=>{
+    const added=!subscribers.has(chat);
+    subscribers.add(chat);
+    if(added)saveSubscribers();
+    return added;
+  };
+  const removeSubscriber=chat=>{
+    const removed=subscribers.delete(chat);
+    if(removed)saveSubscribers();
+    return removed;
+  };
   return {send, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls) {
     let offset = 0;
     let nextMenuAttempt = 0;
@@ -78,13 +140,14 @@ export async function personalBot(token, dir) {
         if (Date.now() >= nextMenuAttempt) {
           nextMenuAttempt = Date.now() + 60000;
           try {
+            await tg('setMyCommands',{commands:publicCommands});
             await tg('setMyCommands',{scope:{type:'chat',chat_id:target.chat},commands});
             await tg('setChatMenuButton',{chat_id:target.chat,menu_button:{type:'commands'}});
             const noticeFile=join(dir,'telegram-controls-v1.json');
             let announced=false;
             try { announced=JSON.parse(readFileSync(noticeFile,'utf8')).bot===me.id; } catch {}
             if(!announced) {
-              await send('Управление поиском готово.\n\n▶️ Запустить — начать поиск подарков.\n⏹ Остановить — остановить поиск, оставив бота на связи.\n\nКомпьютер должен быть включён, с интернетом и без режима сна.\n\n'+status());
+              await sendOwner('Управление поиском готово.\n\n▶️ Запустить — начать поиск подарков.\n⏹ Остановить — остановить поиск, оставив бота на связи.\n\nКомпьютер должен быть включён, с интернетом и без режима сна.\n\n'+status());
               writeFileSync(noticeFile,JSON.stringify({bot:me.id,at:Date.now()}),{mode:0o600});
             }
             nextMenuAttempt = Infinity;
@@ -95,10 +158,31 @@ export async function personalBot(token, dir) {
         for (const u of updates) {
           offset = u.update_id+1;
           const m = u.message;
-          if (m?.chat.type !== 'private' || m.chat.id !== target.chat || m.from?.id !== target.chat) continue;
+          if (m?.chat.type !== 'private' || m.from?.id !== m.chat.id) continue;
           const text = (m.text || '').trim();
+          const command = /^\/(start|stop|status|stats)(?:@(\w+))?(?:\s+\S+)?$/i.exec(text);
+          if(m.chat.id!==target.chat) {
+            if((!command && text!==unsubscribeButton) || (command?.[2] && command[2].toLowerCase()!==me.username.toLowerCase())) continue;
+            const action=text===unsubscribeButton?'stop':command[1].toLowerCase();
+            if(action==='start') {
+              const added=addSubscriber(m.chat.id);
+              await sendChat(m.chat.id,added
+                ? 'Подписка включена. Буду присылать общие сигналы о подарках, когда сканер владельца работает. Чтобы отключить уведомления, отправь /stop.'
+                : 'Ты уже подписан на общие сигналы. Чтобы отключить уведомления, отправь /stop.',undefined,publicKeyboard);
+            } else if(action==='stop') {
+              removeSubscriber(m.chat.id);
+              await sendChat(m.chat.id,'Подписка отключена. Чтобы получать сигналы снова, отправь /start.',undefined,{remove_keyboard:true});
+            } else if(action==='status') {
+              await sendChat(m.chat.id,subscribers.has(m.chat.id)
+                ? 'Подписка включена. Сигналы приходят, когда владелец запускает сканер.'
+                : 'Подписка выключена. Отправь /start, чтобы получать общие сигналы.');
+            } else if(action==='stats') {
+              await sendChat(m.chat.id,'Статистика доступна только владельцу бота.');
+            }
+            continue;
+          }
           if (m.forward_origin || /^https:\/\/t\.me\/[a-z\d_]+\/\d+\/?$/i.test(text)) {
-            await send(await importPost(m));
+            await sendOwner(await importPost(m));
             continue;
           }
           const bid=/^\/start bid_([\w-]{44})$/.exec(text);
@@ -111,23 +195,23 @@ export async function personalBot(token, dir) {
           }
           const detail=/^\/start details_([0-9a-f]{20})$/.exec(text);
           if (detail) {
-            await send(details(detail[1]));
+            await sendOwner(details(detail[1]));
             continue;
           }
           const entry = /^\/stats(?:@(\w+))?$/i.exec(text);
           if (text === statsButton || (entry && (!entry[1] || entry[1].toLowerCase() === me.username.toLowerCase()))) {
-            await send(await statistics());
+            await sendOwner(await statistics());
             continue;
           }
-          const command = /^\/(start|stop|status)(?:@(\w+))?$/i.exec(text);
+          const ownerCommand = /^\/(start|stop|status)(?:@(\w+))?$/i.exec(text);
           const action=text===startButton?'start':text===stopButton?'stop':text===statusButton?'status':
-            command && (!command[2] || command[2].toLowerCase() === me.username.toLowerCase())?command[1].toLowerCase():null;
+            ownerCommand && (!ownerCommand[2] || ownerCommand[2].toLowerCase() === me.username.toLowerCase())?ownerCommand[1].toLowerCase():null;
           if (action) {
             if(action==='start') await controls.start();
             if(action==='stop') await controls.stop();
             const welcome=action==='start'?'Чат подключён. Поиск запущен.\n\n':
               action==='stop'?'Поиск остановлен. Бот остаётся на связи — нажми «▶️ Запустить», чтобы продолжить.\n\n':'';
-            await send(welcome + status());
+            await sendOwner(welcome + status());
             console.log('Telegram · ответ на /' + action + ' доставлен.');
             continue;
           }
@@ -143,3 +227,4 @@ export async function personalBot(token, dir) {
     }
   }};
 }
+

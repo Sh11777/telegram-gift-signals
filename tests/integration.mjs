@@ -51,10 +51,14 @@ try {
   assert.deepEqual(alert.reply_markup.inline_keyboard.map(row=>row.map(button=>button.text)),[['Открыть лот','Коллекция в Portals']]);
   assert.ok(messages().some(m=>m.text.startsWith('Повторная проверка')));
   assert.equal(messages().filter(m=>m.text.startsWith('Чат подключён.')).length,1);
+  assert.ok(messages().some(m=>m.chat_id===1111 && m.text.startsWith('Подписка включена.')));
+  assert.deepEqual(JSON.parse(readFileSync(join(dir,'telegram-subscribers.json'))).chats.sort((a,b)=>a-b),[1111,9876]);
   assert.ok(messages().some(m=>m.text.startsWith('Сканер Portals запущен.') && m.text.includes('Любой плюс после комиссии.')));
-  assert.ok(messages().every(m=>m.chat_id===9876));
+  assert.ok(messages().every(m=>[9876,1111].includes(m.chat_id)));
+  assert.ok(messages().some(m=>m.chat_id===1111 && m.text.includes('Прибыль после комиссии')));
   const menuCalls=readFileSync(join(dir,'menu.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
   assert.deepEqual(menuCalls.find(call=>call.scope?.chat_id===9876).commands.map(c=>c.command),['start','stop','stats','status']);
+  assert.deepEqual(menuCalls.find(call=>!call.scope).commands.map(c=>c.command),['start','stop','status']);
   assert.ok(menuCalls.some(call=>call.chat_id===9876 && call.menu_button?.type==='commands'));
   const summaries=messages().filter(m=>m.text.startsWith('📊 Статистика'));
   assert.equal(summaries.length,3);
@@ -101,4 +105,5 @@ try {
   assert.equal(newEvents.filter(e=>e.type==='notice-reserved').length,0);
   assert.equal(deliveredAlerts(),before);
 } finally { restarted.proc.kill(); await restarted.done; }
-console.log('OK: private pairing, full scan, alert, Telegram recheck, paper observation, persistent journal and CLI recheck/report.');
+console.log('OK: public subscription and opt-out, owner-only controls, full scan, Telegram alert, paper observation and CLI recheck/report.');
+

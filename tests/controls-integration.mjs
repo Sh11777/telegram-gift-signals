@@ -22,9 +22,12 @@ let watch=start();
 try {
   await until(()=>messages().some(m=>m.text.startsWith('Управление поиском готово.')),'keyboard delivered');
   assert.equal(rows('market-requests.jsonl').length,0,'idle listener must not scan');
-  send('▶️ Запустить',1111);send('/start',9876,7777,'group');send('/start@different_bot');send('ℹ️ Статус');
+  send('/start',1111);send('▶️ Запустить',1111);send('/stop',1111);send('/start',1111);
+  send('/start',9876,7777,'group');send('/start@different_bot');send('ℹ️ Статус');
+  await until(()=>messages().filter(m=>m.chat_id===1111 && m.text.startsWith('Подписка включена.')).length===2,'public subscription and resubscription');
+  assert.ok(messages().some(m=>m.chat_id===1111 && m.text.startsWith('Подписка отключена.')));
   await until(()=>messages().some(m=>m.text.startsWith('Поиск остановлен. Обработчик')),'status while idle');
-  assert.equal(rows('market-requests.jsonl').length,0,'foreign users/groups must not start scanning');
+  assert.equal(rows('market-requests.jsonl').length,0,'public subscribers and group chats must not control scanning');
   send('▶️ Запустить');
   await until(()=>existsSync(join(dir,'request-pending')),'first request');
   send('⏹ Остановить');
@@ -42,7 +45,8 @@ try {
   await wait(1200);
   assert.equal(messages().filter(m=>m.text.includes('\nКупить · ')).length,alerts);
   assert.equal(JSON.parse(readFileSync(join(dir,'scan-control.json'))).enabled,false);
-  assert.ok(messages().every(m=>m.chat_id===9876));
+  assert.ok(messages().every(m=>[9876,1111].includes(m.chat_id)));
+  assert.ok(messages().some(m=>m.chat_id===1111 && m.text.includes('Прибыль после комиссии')));
   const worker=JSON.parse(readFileSync(join(dir,'restart-worker.json'))).worker;
   writeFileSync(join(dir,'listener-status.json'),JSON.stringify({workerRunning:true,instanceId:'test',at:new Date().toISOString()}));
   const restart=id=>writeFileSync(join(dir,'restart-request.json'),JSON.stringify({worker:id,listener:'test',at:Date.now()}));
@@ -61,3 +65,4 @@ try {
   console.log('OK: idle listener, owner-only controls, start/stop buttons, stop during request, resume, duplicate start, paused stats, persisted pause.');
 } catch(e){console.error(watch.log());throw e;}
 finally {watch.child.kill();await watch.done;}
+
