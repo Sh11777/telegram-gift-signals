@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('menu','demo','setup','once','watch','check','report','telegram','swift','groups','portfolio','route-demo')][string]$Mode = 'menu',
+    [ValidateSet('menu','demo','setup','once','watch','check','report','telegram','swift','groups','portfolio','route-demo','tma','tma-demo')][string]$Mode = 'menu',
     [string]$Code
 )
 $ErrorActionPreference = 'Stop'
@@ -93,13 +93,13 @@ try {
     if ($Mode -in @('once','watch') -and !$env:GIFT_SWIFT_KEY) {
         $env:GIFT_SWIFT_KEY = Reveal-ForProcess (Read-LocalSecret 'swift.dpapi')
     }
-    if ($Mode -in @('once','watch','check','portfolio') -and !$env:GIFT_PORTALS_KEY) {
+    if ($Mode -in @('once','watch','check','portfolio','tma') -and !$env:GIFT_PORTALS_KEY) {
         $env:GIFT_PORTALS_KEY = Reveal-ForProcess (Read-LocalSecret 'portals.dpapi')
     }
     if ($Mode -eq 'telegram') {
         $newToken = Read-Host 'Вставь токен нового личного бота от @BotFather (ввод скрыт)' -AsSecureString
         $env:GIFT_TELEGRAM_TOKEN = Reveal-ForProcess $newToken
-    } elseif ($Mode -eq 'watch' -and !$env:GIFT_TELEGRAM_TOKEN) {
+    } elseif ($Mode -in @('watch','tma') -and !$env:GIFT_TELEGRAM_TOKEN) {
         $env:GIFT_TELEGRAM_TOKEN = Reveal-ForProcess (Read-LocalSecret 'telegram.dpapi')
     }
     if ($Mode -in @('once','watch','telegram')) {

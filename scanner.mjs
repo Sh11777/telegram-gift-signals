@@ -18,6 +18,8 @@ import {loadPortalsTrading,readPortalsTradingConfig} from './portals-trading.mjs
 import {getgemsRouteMonitor} from './getgems-route.mjs';
 import {portfolioPage,portfolioView} from './portfolio.mjs';
 import {runRouteSimulation} from './route-simulation.mjs';
+import {collectScanReport,scanReportLines} from './scan-report.mjs';
+import {createMiniAppServer,pairedOwner,readTmaConfig} from './tma-server.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -51,46 +53,42 @@ async function* history() {
   }
 }
 async function report() {
-  let hits = 0, leads = 0, checks = 0, same = 0, changed = 0, gone = 0, delayed = 0, routeStarts = 0;
-  const routeChecks = new Map();
-  for await (const e of history()) {
-    if (e.type === 'signal') hits++;
-    if (e.type === 'lead') leads++;
-    if (e.type === 'getgems-route-start') routeStarts++;
-    if (e.type === 'getgems-route-check') {
-      const bucket = routeChecks.get(e.checkpointSeconds) ?? {checked:0,original:0,any:0,room:0,min:Infinity,max:0};
-      bucket.checked++;
-      if (e.originalAmount != null) bucket.original++;
-      if (e.bestAmount != null) bucket.any++;
-      if (Number(e.transferAllowanceGram)>0) bucket.room++;
-      bucket.min = Math.min(bucket.min,e.elapsedSeconds);
-      bucket.max = Math.max(bucket.max,e.elapsedSeconds);
-      routeChecks.set(e.checkpointSeconds,bucket);
-    }
-    if (e.type === 'missed') delayed++;
-    if (e.type !== 'paper') continue;
-    checks++;
-    if (e.status === 'same') same++;
-    else if (e.status === 'changed') changed++;
-    else gone++;
-  }
-  console.log('Сигналов: ' + hits + '. Повторных наблюдений: ' + checks + '.');
-  console.log('Предварительных внешних связок: '+leads+'.');
-  console.log('Те же цены: ' + same + '. Цена изменилась, пороги ещё проходят: ' + changed + '. Связка исчезла или перестала проходить пороги: ' + gone + '.');
-  console.log('Пропущено окно наблюдения: ' + delayed + '. Фактические секунды между чтениями записаны в журнале. Это наблюдения без сделок.');
-  console.log('Getgems → Portals · начато наблюдений '+routeStarts+'.');
-  for (const [seconds,stats] of [...routeChecks].sort(([a],[b])=>a-b)) {
-    console.log('Через '+seconds+' с (фактически '+stats.min+'–'+stats.max+' с) · исходный оффер '+
-      stats.original+'/'+stats.checked+' · подходящий оффер '+stats.any+'/'+stats.checked+
-      ' · остался запас на перенос '+stats.room+'/'+stats.checked+'.');
-  }
+  console.log(scanReportLines(await collectScanReport(history())).join('\n'));
 }
+async function listenMiniApp({demo=false,port,api,getRates=()=>undefined}) {
+  const token = demo ? null : process.env.GIFT_TELEGRAM_TOKEN;
+  const ownerId = demo ? null : pairedOwner(dir,token);
+  const server = createMiniAppServer({token,ownerId,demo,loadOverview:async()=>{
+    const rates=getRates();
+    const [portfolio, observation, signals] = await Promise.all([
+      portfolioView(dir,history(),{api,rates}),
+      collectScanReport(history()),
+      spreadStats(history(),rates),
+    ]);
+    return {portfolio:portfolio.dashboard,observation,signals};
+  }});
+  await new Promise((resolve,reject)=>{
+    server.once('error',reject);
+    server.listen(port,'127.0.0.1',resolve);
+  });
+  console.log((demo?'Демо Mini App':'Сервер Mini App')+' · http://127.0.0.1:'+port+'/');
+  return server;
+}
+
+async function miniApp(demo) {
+  const port = demo ? 8788 : readTmaConfig(dir).port;
+  const api = !demo && process.env.GIFT_PORTALS_KEY ? portals(process.env.GIFT_PORTALS_KEY) : null;
+  const server = await listenMiniApp({demo,port,api});
+  process.once('SIGINT',()=>server.close());
+}
+
 function compare(old, fresh) {
   if (!fresh) return 'gone';
   return old.ask === fresh.ask && old.bid === fresh.bid && old.profit === fresh.profit ? 'same' : 'changed';
 }
 async function main() {
   const [mode = 'demo', code] = process.argv.slice(2);
+  if (mode === 'tma' || mode === 'tma-demo') return miniApp(mode === 'tma-demo');
   if (mode === 'report') return report();
   if (mode === 'route-demo') return runRouteSimulation();
   if (mode === 'portfolio') {
@@ -100,7 +98,7 @@ async function main() {
     return;
   }
   if (mode === 'telegram') return pair(process.env.GIFT_TELEGRAM_TOKEN,dir);
-  if (!['demo','once','watch','check'].includes(mode)) throw Error('Команды: demo, once, watch, check КОД, report, portfolio, route-demo.');
+  if (!['demo','once','watch','check'].includes(mode)) throw Error('Команды: demo, once, watch, check КОД, report, portfolio, route-demo, tma, tma-demo.');
   const demo = mode === 'demo';
   // The example stays reproducible after the operator customises the real filters.
   const readConfig=()=>readFileSync(join(root,'settings.json'),'utf8').replace(/^\uFEFF/,'');
@@ -158,7 +156,13 @@ async function main() {
       '\nЛот: ' + giftLink(fresh) + '\n' + quickSalePath};
   }
   if (mode === 'check') { console.log((await manual(code)).text); return; }
-  const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir) : null;
+  let tma=null;
+  if (mode === 'watch') {
+    try { tma=readTmaConfig(dir); }
+    catch(error) { console.error(error.message); }
+  }
+  const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir,{appUrl:tma?.publicUrl}) : null;
+  let tmaListener;
   const trader = mode === 'watch' ? loadPortalsTrading(dir,api,record,{
     config:tradeConfig,
     notifyWaiting:bot ? (gift,c)=>bot.sendOwner(
@@ -309,6 +313,13 @@ async function main() {
     running=false;
   }):()=>{};
   try {
+    if (tma?.publicUrl && bot) {
+      try {
+        tmaListener=await listenMiniApp({
+          port:tma.port,api,getRates:()=>cat && Date.now()-cat.rates.asOf<60000 ? cat.rates : undefined,
+        });
+      } catch(error) { console.error('Mini App · '+error.message); }
+    }
     do {
       if(!scanning.enabled){await sleep(250);continue;}
       const revision=scanning.revision;
@@ -406,7 +417,7 @@ async function main() {
       }
       if (mode === 'watch' && allowed()) await sleep(cfg.pauseBetweenCyclesSeconds*1000);
     } while (mode === 'watch' && running);
-  } finally { running=false;cancelRestart();uptime?.close(updating);external.close(); }
+  } finally { running=false;tmaListener?.close();cancelRestart();uptime?.close(updating);external.close(); }
 }
 main().catch(e => { console.error(e.message); process.exitCode = 1; });
 

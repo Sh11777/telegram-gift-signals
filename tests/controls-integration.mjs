@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createServer} from 'node:net';
 import {mkdtempSync,writeFileSync,appendFileSync,readFileSync,existsSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -7,6 +9,13 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 const here=dirname(fileURLToPath(import.meta.url)),root=dirname(here),dir=mkdtempSync(join(tmpdir(),'gift-controls-'));
 writeFileSync(join(dir,'telegram.json'),JSON.stringify({bot:1234,chat:9876,username:'demo_fake_bot'}));
+const socket=createServer();
+socket.listen(0,'127.0.0.1');
+await once(socket,'listening');
+const miniAppPort=socket.address().port;
+await new Promise(resolve=>socket.close(resolve));
+const miniAppUrl='https://gift-example.invalid/';
+writeFileSync(join(dir,'tma.json'),JSON.stringify({port:miniAppPort,publicUrl:miniAppUrl}));
 const rows=name=>existsSync(join(dir,name))?readFileSync(join(dir,name),'utf8').trim().split('\n').filter(Boolean).map(JSON.parse):[];
 const messages=()=>rows('tg-messages.jsonl');
 let id=100;
@@ -57,6 +66,13 @@ try {
   assert.match(portfolios[0].text,/доступно 25 GRAM · в резерве 3 GRAM/);
   assert.match(portfolios[0].text,/Покупка Личный подарок #17/);
   assert.ok(messages().every(m=>m.chat_id===9876 || !m.text.includes('Личный подарок')));
+  send('/app',1111);send('/app@demo_fake_bot');
+  await until(()=>messages().some(m=>m.text.startsWith('Балансы, сделки и наблюдения')),'Mini App launch');
+  const launch=messages().filter(m=>m.reply_markup?.inline_keyboard?.[0]?.[0]?.web_app?.url===miniAppUrl);
+  assert.ok(launch.length>=2);
+  assert.ok(launch.every(m=>m.chat_id===9876));
+  const unauthorized=await fetch('http://127.0.0.1:'+miniAppPort+'/api/overview',{method:'POST'});
+  assert.equal(unauthorized.status,401);
   const worker=JSON.parse(readFileSync(join(dir,'restart-worker.json'))).worker;
   writeFileSync(join(dir,'listener-status.json'),JSON.stringify({workerRunning:true,instanceId:'test',at:new Date().toISOString()}));
   const restart=id=>writeFileSync(join(dir,'restart-request.json'),JSON.stringify({worker:id,listener:'test',at:Date.now()}));
@@ -72,7 +88,7 @@ try {
   await wait(800);
   assert.equal(rows('market-requests.jsonl').length,requestCount,'pause survives process restart');
   assert.ok(messages().at(-1).text.startsWith('Поиск остановлен. Обработчик'));
-  console.log('OK: idle listener, owner-only controls and portfolio, start/stop buttons, stop during request, resume, duplicate start, paused stats, persisted pause.');
+  console.log('OK: idle listener, owner-only controls, portfolio and Mini App, start/stop buttons, stop during request, resume, duplicate start, paused stats, persisted pause.');
 } catch(e){console.error(watch.log());throw e;}
 finally {watch.child.kill();await watch.done;}
 

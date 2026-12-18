@@ -99,17 +99,22 @@ export async function collectDailyTrades(events, now) {
       const gross = decimal(event.soldFor);
       const grossText = gross !== null ? 'за '+display(gross)+' · ' : '';
       const feeText = gross !== null && gross>=net ? ' · комиссия '+display(gross-net) : '';
-      rows.push({at,text:prefix+' · Продажа '+gift+' · '+grossText+'получено '+display(net)+' GRAM'+feeText+
+      rows.push({at,kind:'sell',time:timeMsk.format(at),venue,gift,amount:display(net),profit:display(profit),
+        fee:gross !== null && gross>=net ? display(gross-net) : null,
+        text:prefix+' · Продажа '+gift+' · '+grossText+'получено '+display(net)+' GRAM'+feeText+
         ' · результат '+display(profit)+' GRAM'});
     } else {
       buys++; spent+=paid;
-      rows.push({at,text:prefix+' · Покупка '+gift+' · '+display(paid)+' GRAM'});
+      rows.push({at,kind:'buy',time:timeMsk.format(at),venue,gift,amount:display(paid),
+        text:prefix+' · Покупка '+gift+' · '+display(paid)+' GRAM'});
     }
   }
-  return {date,buys,sells,spent,received,result,wins,losses,rows:rows.sort((a,b)=>b.at-a.at).map(row=>row.text)};
+  rows.sort((a,b)=>b.at-a.at);
+  return {date,buys,sells,spent,received,result,wins,losses,rows:rows.map(row=>row.text),
+    trades:rows.map(({text,at,...trade})=>trade)};
 }
 
-function positionsLine(dir) {
+function positionsView(dir) {
   try {
     const positions = readJson(dir,'portals-positions.json',[]);
     let total = 0n, pending = 0;
@@ -119,16 +124,17 @@ function positionsLine(dir) {
       total+=cost;
       if (gift.phase !== 'owned') pending++;
     }
-    return 'Открытые позиции Portals · '+positions.length+' · занято '+display(total)+' GRAM'+
-      (pending ? ' · операций на сверке '+pending : '');
-  } catch { return 'Открытые позиции Portals · данные недоступны'; }
+    return {count:positions.length,capital:display(total),pending,line:
+      'Открытые позиции Portals · '+positions.length+' · занято '+display(total)+' GRAM'+
+      (pending ? ' · операций на сверке '+pending : '')};
+  } catch { return {count:null,capital:null,pending:null,line:'Открытые позиции Portals · данные недоступны'}; }
 }
 
 function rubEstimate(value,rates) {
   const rub = ratePerGram('RUB',rates);
   const cents = (value<0n ? -value : value)*rub*100n/(one*one);
-  if (rub<=0n || cents>BigInt(Number.MAX_SAFE_INTEGER)) return '';
-  return ' (≈ '+rubles.format(Number(cents)/100*(value<0n?-1:1))+' ₽ по справочному курсу)';
+  if (rub<=0n || cents>BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  return rubles.format(Number(cents)/100*(value<0n?-1:1));
 }
 
 export async function portfolioView(dir, events, {api, rates, request=fetch, now=Date.now()}={}) {
@@ -147,24 +153,28 @@ export async function portfolioView(dir, events, {api, rates, request=fetch, now
     collectDailyTrades(events,now),
     rates ?? (api ? api('market/config').then(data=>({RUB:data.rub_course})).catch(()=>({})) : {}),
   ]);
-  const lines=[
-    '💼 Баланс и сделки',
-    'Portals · '+marketBalance,
-    'Рабочий TON-кошелёк · '+(wallets.get(working) ?? 'укажи публичный адрес'),
-    'Кошелёк прибыли · '+(shared ? 'совпадает с рабочим' : wallets.get(profit) ?? 'укажи публичный адрес'),
-    'Getgems и Fragment (on-chain) · рабочий кошелёк',
-    'Bubble · баланс аккаунта не подключён',
-    positionsLine(dir),
+  const balances=[
+    {label:'Portals',value:marketBalance,note:'Средства на площадке'},
+    {label:'Рабочий TON-кошелёк',value:wallets.get(working) ?? 'укажи публичный адрес',note:'Getgems и Fragment (on-chain)'},
+    {label:'Кошелёк прибыли',value:shared ? 'совпадает с рабочим' : wallets.get(profit) ?? 'укажи публичный адрес',note:'Хранение выведенной прибыли'},
+    {label:'Bubble',value:'баланс аккаунта не подключён',note:'Средства на площадке'},
   ];
-  if (configIssue || (config?.workingWallet && !working) || (config?.profitWallet && !profit))
-    lines.push('Проверь адреса и формат файла data/portfolio.json.');
+  const positions=positionsView(dir);
+  const resultRub=rubEstimate(stats.result,marketRates);
+  const alert = configIssue || (config?.workingWallet && !working) || (config?.profitWallet && !profit) ?
+    'Проверь адреса и формат файла data/portfolio.json.' : null;
+  const lines=['💼 Баланс и сделки',...balances.map(({label,value})=>label+' · '+value),
+    'Getgems и Fragment (on-chain) · рабочий кошелёк',positions.line];
+  if (alert) lines.push(alert);
   lines.push('','Сделки за '+stats.date+' (МСК)',
     'Куплено '+stats.buys+' · оплачено '+display(stats.spent)+' GRAM',
     'Продано '+stats.sells+' · получено '+display(stats.received)+' GRAM',
     'В плюс '+stats.wins+' · в минус '+stats.losses,
-    'Чистый результат закрытых сделок '+display(stats.result)+' GRAM'+rubEstimate(stats.result,marketRates),
+    'Чистый результат закрытых сделок '+display(stats.result)+' GRAM'+(resultRub===null?'':' (≈ '+resultRub+' ₽ по справочному курсу)'),
     'История операций, подтверждённых и записанных ботом.');
-  return {summary:lines.join('\n'),rows:stats.rows};
+  return {summary:lines.join('\n'),rows:stats.rows,dashboard:{date:stats.date,balances,alert,positions,
+    result:display(stats.result),resultRub,buys:stats.buys,sells:stats.sells,spent:display(stats.spent),
+    received:display(stats.received),wins:stats.wins,losses:stats.losses,trades:stats.trades}};
 }
 
 export function portfolioPage(view, requested=1) {

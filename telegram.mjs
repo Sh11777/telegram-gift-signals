@@ -69,7 +69,7 @@ export async function pair(token, dir) {
   }
   throw Error('Время привязки истекло. Повтори start.cmd telegram.');
 }
-export async function personalBot(token, dir) {
+export async function personalBot(token, dir, {appUrl}={}) {
   if (!token) return null;
   const tg = telegramApi(token);
   let target;
@@ -94,6 +94,8 @@ export async function personalBot(token, dir) {
   const sendChat=(chat,text,buttons,markup)=>tg('sendMessage',{chat_id:chat,text,
     link_preview_options:{is_disabled:true},reply_markup:buttons ? {inline_keyboard:buttons} : markup});
   const sendOwner=(text,buttons)=>sendChat(target.chat,text,buttons,keyboard);
+  const appButton=appUrl ? [[{text:'Открыть Mini App',web_app:{url:appUrl}}]] : undefined;
+  const ownerCommands=appButton ? [...commands,{command:'app',description:'Открыть балансы и статистику в Mini App'}] : commands;
   const sendCheck=reply=>sendOwner(reply.text,reply.collectionId ? [[collectionButton(reply.collectionId)]] : undefined);
   const send=async(text,buttons)=>{
     let delivered=0,lastError;
@@ -143,7 +145,7 @@ export async function personalBot(token, dir) {
           nextMenuAttempt = Date.now() + 60000;
           try {
             await tg('setMyCommands',{commands:publicCommands});
-            await tg('setMyCommands',{scope:{type:'chat',chat_id:target.chat},commands});
+            await tg('setMyCommands',{scope:{type:'chat',chat_id:target.chat},commands:ownerCommands});
             await tg('setChatMenuButton',{chat_id:target.chat,menu_button:{type:'commands'}});
             const noticeFile=join(dir,'telegram-controls-v1.json');
             let announced=false;
@@ -184,9 +186,15 @@ export async function personalBot(token, dir) {
             continue;
           }
           const portfolioCommand = /^\/portfolio(?:@(\w+))?(?:\s+([1-9]\d{0,5}))?$/i.exec(text);
+          const appCommand = /^\/app(?:@(\w+))?$/i.exec(text);
+          if (appCommand && (!appCommand[1] || appCommand[1].toLowerCase()===me.username.toLowerCase())) {
+            await sendOwner(appButton ? 'Балансы, сделки и наблюдения за рынком.' :
+              'Mini App ещё не подключено. В чате доступна команда /portfolio.',appButton);
+            continue;
+          }
           if (portfolio && (text===portfolioButton || (portfolioCommand &&
               (!portfolioCommand[1] || portfolioCommand[1].toLowerCase()===me.username.toLowerCase())))) {
-            try { await sendOwner(await portfolio(Number(portfolioCommand?.[2] ?? 1))); }
+            try { await sendOwner(await portfolio(Number(portfolioCommand?.[2] ?? 1)),appButton); }
             catch { await sendOwner('Сейчас не удалось собрать балансы и сделки. Попробуй ещё раз.'); }
             continue;
           }

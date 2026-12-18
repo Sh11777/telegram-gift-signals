@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ru" data-mode="live">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Gift Signals — торговый кабинет</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="masthead">
+      <div>
+        <p class="brand">Gift Signals</p>
+        <h1>Торговый кабинет</h1>
+      </div>
+      <button id="refresh" class="refresh" type="button" aria-label="Обновить данные" title="Обновить данные">↻</button>
+    </header>
+    <p id="demo-label" class="demo-label" hidden>Демо · учебные данные</p>
+    <nav id="sections" class="sections" aria-label="Разделы кабинета">
+      <button type="button" data-panel="overview" aria-pressed="true" aria-controls="overview">Обзор</button>
+      <button type="button" data-panel="trades" aria-pressed="false" aria-controls="trades">Сделки</button>
+      <button type="button" data-panel="market" aria-pressed="false" aria-controls="market">Наблюдения</button>
+    </nav>
+    <p id="load-status" class="load-status" role="status">Загружаю данные…</p>
+    <div id="error" class="error" role="alert" hidden></div>
+
+    <section id="overview" class="panel" aria-label="Обзор" hidden>
+      <section class="hero" aria-labelledby="outcome-title">
+        <div class="hero-label">
+          <h2 id="outcome-title">Чистый результат</h2>
+          <span id="day"></span>
+        </div>
+        <div class="result"><strong id="result"></strong><span>GRAM</span></div>
+        <div id="result-rub" class="equivalent"></div>
+        <dl class="counters">
+          <div><dt>Куплено</dt><dd id="buy-count"></dd></div>
+          <div><dt>Продано</dt><dd id="sell-count"></dd></div>
+          <div><dt>Открыто</dt><dd id="position-count"></dd></div>
+        </dl>
+      </section>
+      <section aria-labelledby="balance-title">
+        <h2 class="section-title" id="balance-title">Балансы</h2>
+        <div id="balances" class="balance-grid"></div>
+        <p id="config-alert" class="muted" hidden></p>
+      </section>
+      <section class="positions" aria-labelledby="positions-title">
+        <h2 id="positions-title">Открытые позиции</h2>
+        <strong id="capital"></strong>
+        <p id="positions-note"></p>
+      </section>
+    </section>
+
+    <section id="trades" class="panel" aria-label="Сделки за сегодня" hidden>
+      <header class="section-header">
+        <div><h2>Сделки за сегодня</h2><p id="trades-summary"></p></div>
+      </header>
+      <div id="trade-filters" class="filters" aria-label="Фильтр по операциям">
+        <button type="button" data-kind="all" aria-pressed="true">Все</button>
+        <button type="button" data-kind="buy" aria-pressed="false">Покупки</button>
+        <button type="button" data-kind="sell" aria-pressed="false">Продажи</button>
+      </div>
+      <ul id="trade-list" class="trade-list"></ul>
+      <p id="trades-empty" class="empty" hidden>Записей за сегодня пока нет.</p>
+      <button id="more" class="more" type="button" hidden>Показать ещё</button>
+    </section>
+
+    <section id="market" class="panel" aria-label="Наблюдения за рынком" hidden>
+      <section aria-labelledby="route-title">
+        <header class="section-header">
+          <div><h2 id="route-title">Getgems → Portals</h2><p id="route-summary"></p></div>
+        </header>
+        <ul id="route-list" class="route-list"></ul>
+        <p id="route-empty" class="empty" hidden>Замеров офферов пока нет.</p>
+      </section>
+      <section class="paper" aria-labelledby="signals-title">
+        <h2 id="signals-title">Статистика сигналов</h2>
+        <p>Оценки по котировкам до сборов за перенос.</p>
+        <div id="signals" class="signals"></div>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
