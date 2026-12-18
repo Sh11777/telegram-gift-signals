@@ -14,7 +14,8 @@ import {spreadStats} from './stats.mjs';
 import {eventGiftKey, giftNotifications} from './gift-history.mjs';
 import {scanControl,watchRestart} from './scan-control.mjs';
 import {activeTime} from './uptime.mjs';
-import {loadPortalsTrading} from './portals-trading.mjs';
+import {loadPortalsTrading,readPortalsTradingConfig} from './portals-trading.mjs';
+import {getgemsRouteMonitor} from './getgems-route.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -48,10 +49,22 @@ async function* history() {
   }
 }
 async function report() {
-  let hits = 0, leads = 0, checks = 0, same = 0, changed = 0, gone = 0, delayed = 0;
+  let hits = 0, leads = 0, checks = 0, same = 0, changed = 0, gone = 0, delayed = 0, routeStarts = 0;
+  const routeChecks = new Map();
   for await (const e of history()) {
     if (e.type === 'signal') hits++;
     if (e.type === 'lead') leads++;
+    if (e.type === 'getgems-route-start') routeStarts++;
+    if (e.type === 'getgems-route-check') {
+      const bucket = routeChecks.get(e.checkpointSeconds) ?? {checked:0,original:0,any:0,room:0,min:Infinity,max:0};
+      bucket.checked++;
+      if (e.originalAmount != null) bucket.original++;
+      if (e.bestAmount != null) bucket.any++;
+      if (Number(e.transferAllowanceGram)>0) bucket.room++;
+      bucket.min = Math.min(bucket.min,e.elapsedSeconds);
+      bucket.max = Math.max(bucket.max,e.elapsedSeconds);
+      routeChecks.set(e.checkpointSeconds,bucket);
+    }
     if (e.type === 'missed') delayed++;
     if (e.type !== 'paper') continue;
     checks++;
@@ -63,6 +76,12 @@ async function report() {
   console.log('Предварительных внешних связок: '+leads+'.');
   console.log('Те же цены: ' + same + '. Цена изменилась, пороги ещё проходят: ' + changed + '. Связка исчезла или перестала проходить пороги: ' + gone + '.');
   console.log('Пропущено окно наблюдения: ' + delayed + '. Фактические секунды между чтениями записаны в журнале. Это наблюдения без сделок.');
+  console.log('Getgems → Portals · начато наблюдений '+routeStarts+'.');
+  for (const [seconds,stats] of [...routeChecks].sort(([a],[b])=>a-b)) {
+    console.log('Через '+seconds+' с (фактически '+stats.min+'–'+stats.max+' с) · исходный оффер '+
+      stats.original+'/'+stats.checked+' · подходящий оффер '+stats.any+'/'+stats.checked+
+      ' · остался запас на перенос '+stats.room+'/'+stats.checked+'.');
+  }
 }
 function compare(old, fresh) {
   if (!fresh) return 'gone';
@@ -89,13 +108,15 @@ async function main() {
     console.log('Минимум в ₽ · Portals '+display(cfg.minRub)+' · внешние связки '+display(crossSettings(cfg).minRub));
   }
   const api = demo ? demoApi : portals(process.env.GIFT_PORTALS_KEY);
-  const trader = mode === 'watch' ? loadPortalsTrading(dir,api,record) : null;
+  const tradeConfig = mode === 'watch' ? readPortalsTradingConfig(dir) : null;
+  const routeMonitor = mode === 'watch' && tradeConfig?.enabled !== true ? getgemsRouteMonitor(record,tradeConfig) : null;
   const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
   const notices = giftNotifications(record);
   const external = externalSources();
   if (!demo) {
     for await (const e of history()) {
       if (mode === 'watch') notices.restore(e);
+      routeMonitor?.restore(e);
       if (Date.now()-e.at > 86400000) continue;
       if (e.type === 'signal') { recent.set(e.code,e); pending.set(e.code,e); if (e.notify) outbox.set(e.code,e); }
       if (e.type === 'paper' || e.type === 'missed') pending.delete(e.code);
@@ -129,6 +150,12 @@ async function main() {
   }
   if (mode === 'check') { console.log((await manual(code)).text); return; }
   const bot = mode === 'watch' ? await personalBot(process.env.GIFT_TELEGRAM_TOKEN,dir) : null;
+  const trader = mode === 'watch' ? loadPortalsTrading(dir,api,record,{
+    config:tradeConfig,
+    notifyWaiting:bot ? (gift,c)=>bot.sendOwner(
+      c.name+' #'+gift.number+' ждёт покупателя. Куплен за '+gift.ask+' GRAM. Сейчас подходящего оффера нет. Бот продолжит искать покупателя.',
+      signalButtons(giftLink(gift),{collectionId:c.id})) : undefined,
+  }) : null;
   let running = true;
   const scanning=mode==='watch'?scanControl(dir):{enabled:true,revision:0};
   const uptime=mode==='watch'?activeTime(dir,scanning.enabled):null;
@@ -200,6 +227,7 @@ async function main() {
       seenAsk});
     for (const match of pairs) {
       if(!allowed())return;
+      routeMonitor?.track(c,match,crossSettings(cfg),rates);
       const {ask,bid}=match;
       const code=createHash('sha256').update([ask.url,bid.feed==='swift'?bid.venue+'/'+bid.id:bid.id||bid.url,ask.price,bid.price,match.currency].join('|')).digest('hex').slice(0,20);
       if (Date.now()-(leadTimes.get(code)?.at||0)<600000) continue;
@@ -278,6 +306,8 @@ async function main() {
         await refreshCatalog(allowed);
         if(!allowed())continue;
         await trader?.resume(cat,allowed);
+        await routeMonitor?.check(id=>offersFor(guardedApi(allowed),id,{...cfg,minOfferSeconds:0}),allowed)
+          .catch(error=>{ if (error.fatal) throw error; if (!error.paused) console.error('Getgems → Portals · '+error.message); });
         if(!allowed())continue;
         if (!demo) await external.refresh(new Set(cat.data.collections.map(c=>collectionKey(c.name))));
         if(!allowed())continue;

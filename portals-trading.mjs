@@ -41,7 +41,7 @@ async function bestExit(api, gift) {
   const [book,collection] = await Promise.all([api('offers/nft/'+gift.giftId),bestCollectionOffer(api,gift)]);
   if (book?.nft?.id !== gift.giftId || book.nft.collection_id !== gift.collectionId ||
       !Array.isArray(book.offers)) throw Error('Quick Sale: неизвестный ответ об офферах подарка.');
-  if (!['listed','unlisted'].includes(book.nft.status)) return null;
+  if (!['listed','unlisted'].includes(book.nft.status)) throw Error('Quick Sale: подарок пока недоступен для продажи.');
   let best = collection;
   for (const offer of book.offers) {
     if (offer.nft_id !== gift.giftId || !activeOffer(offer)) continue;
@@ -68,8 +68,13 @@ async function accept(api, gift, offer, allowed) {
   if (result !== null) throw Error('Quick Sale: результат продажи требует сверки.');
 }
 
-export function loadPortalsTrading(dir, api, record) {
-  const config = readJson(join(dir,'portals-trading.json'),null);
+export function readPortalsTradingConfig(dir) {
+  return readJson(join(dir,'portals-trading.json'),null);
+}
+
+export function loadPortalsTrading(dir, api, record, {
+  config = readPortalsTradingConfig(dir), notifyWaiting,
+} = {}) {
   if (config?.enabled !== true) return null;
   const maxBuy = amount(config.maxBuyRub), budget = amount(config.budgetRub);
   const minProfit = amount(config.minProfitRub), reserve = amount(config.reserveGram);
@@ -108,6 +113,21 @@ export function loadPortalsTrading(dir, api, record) {
     console.log('Quick Sale · продажа '+gift.giftId+' · результат '+display(net-units(gift.cost))+' GRAM.');
   }
 
+  async function waitingForOffer(gift, collection) {
+    if (!gift.waitingLogged) {
+      gift = save(gift,'owned',{waitingLogged:true});
+      record('trade',{status:'waiting-offer',giftId:gift.giftId,paid:gift.ask});
+      console.log('Quick Sale · '+collection.name+' #'+gift.number+' ждёт покупателя.');
+    }
+    if (!notifyWaiting || gift.waitingNotified) return;
+    try { await notifyWaiting(gift,collection); }
+    catch(error) {
+      console.error('Quick Sale · уведомление владельцу: '+error.message);
+      return;
+    }
+    save(gift,'owned',{waitingNotified:true});
+  }
+
   async function close(gift, cat, allowed) {
     const collection = cat.data.collections.find(c => c.id === gift.collectionId);
     if (!collection || !allowed()) return;
@@ -133,6 +153,7 @@ export function loadPortalsTrading(dir, api, record) {
       sold(gift,offer,fee);
       return;
     }
+    if (!offer && allowed()) await waitingForOffer(gift,collection);
   }
 
   async function reconcile(gift, cat, allowed) {

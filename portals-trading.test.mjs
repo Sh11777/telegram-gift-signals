@@ -58,7 +58,9 @@ function fixture(t, options = {}) {
     return status ? json({},status) : new Response(null,{status:204});
   },1100,async ms=>{simClock+=ms;},()=>simClock);
   const cat={data:{collections:[{id:collectionId}]},fee:units('0.02'),rates:{RUB:'65',asOf:Date.now()}};
-  const reload=()=>loadPortalsTrading(dir,api,(_type,event)=>events.push(event));
+  const reload=()=>loadPortalsTrading(dir,api,(_type,event)=>events.push(event),{
+    notifyWaiting:options.notifyWaiting,
+  });
   const stored=()=>JSON.parse(readFileSync(join(dir,'portals-positions.json'),'utf8'));
   return {reload,cat,events,calls,writes,stored};
 }
@@ -82,10 +84,14 @@ test('if the original offer disappears, sells to the highest available buyer eve
 });
 
 test('preserves pending sales across restarts when there is no replacement buyer',async t=>{
-  const options={saleStatus:404};
+  const notices=[];
+  const options={saleStatus:404,notifyWaiting:async gift=>notices.push(gift.giftId)};
   const f=fixture(t,options);
   await f.reload().trade(signal,f.cat,rules,allowed);
   assert.equal(f.stored()[0].phase,'owned');
+  await f.reload().resume(f.cat,allowed);
+  assert.deepEqual(notices,[giftId]);
+  assert.equal(f.events.filter(event=>event.status==='waiting-offer').length,1);
   options.backup='7';
   await f.reload().resume(f.cat,allowed);
   assert.equal(f.writes.filter(write=>write.path==='nfts').length,1);

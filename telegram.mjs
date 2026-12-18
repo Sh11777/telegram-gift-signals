@@ -132,7 +132,7 @@ export async function personalBot(token, dir) {
     if(removed)saveSubscribers();
     return removed;
   };
-  return {send, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls) {
+  return {send, sendOwner, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls) {
     let offset = 0;
     let nextMenuAttempt = 0;
     while (running()) {
