@@ -105,10 +105,15 @@ export function loadPortalsTrading(dir, api, record, {
     return updated;
   }
 
-  function sold(gift, offer, fee, recovered = false) {
+  function logTrade(gift,status,occurredAt,fields={}) {
+    record('trade',{status,giftId:gift.giftId,tradeId:gift.giftId+'/'+gift.startedAt,giftName:gift.name,
+      venue:'Portals',number:gift.number,paid:gift.ask,cost:gift.cost,occurredAt,...fields});
+  }
+
+  function sold(gift, offer, fee, occurredAt=Date.now(), recovered=false) {
     const net = netAfterFee(units(offer.amount),fee);
-    record('trade',{status:'sold',giftId:gift.giftId,offerId:offer.id,paid:gift.ask,cost:gift.cost,
-      soldFor:offer.amount,net:display(net),profit:display(net-units(gift.cost)),recovered});
+    logTrade(gift,'sold',occurredAt,{offerId:offer.id,soldFor:offer.amount,net:display(net),
+      profit:display(net-units(gift.cost)),recovered});
     save(gift,null);
     console.log('Quick Sale · продажа '+gift.giftId+' · результат '+display(net-units(gift.cost))+' GRAM.');
   }
@@ -163,12 +168,14 @@ export function loadPortalsTrading(dir, api, record, {
     const result = await api('users/actions',{action_types:buying?'buy':'sell',
       collection_id:gift.collectionId,external_collection_number:String(gift.number),limit:'20'});
     if (!Array.isArray(result?.actions)) throw Error('Quick Sale: история операций недоступна.');
-    const confirmed = result.actions.some(action => action.type === 'purchase' &&
+    const confirmed = result.actions.find(action => action.type === 'purchase' &&
       action.nft_id === gift.giftId && Date.parse(action.created_at) >= Math.floor(started/1000)*1000 &&
       (buying ? action.initiator_user_id : action.target_user_id) != null &&
       amount(action.amount) === units(buying ? gift.ask : gift.offer.amount));
     if (!confirmed) return;
-    if (!buying) { sold(gift,gift.offer,units(gift.saleFee),true); return; }
+    const at = Date.parse(confirmed.created_at);
+    if (!buying) { sold(gift,gift.offer,units(gift.saleFee),at,true); return; }
+    logTrade(gift,'bought',at,{offerId:gift.offer?.id,recovered:true});
     return close(save(gift,'owned'),cat,allowed);
   }
 
@@ -206,7 +213,7 @@ export function loadPortalsTrading(dir, api, record, {
       if (profit < cfg.min || !meetsRubleFloor(display(profit),'GRAM',cat.rates,minimum) ||
           profit*100n*one < cost*cfg.roi || Date.now()-cat.rates.asOf>60000) return;
 
-      let gift = save({giftId,collectionId,traits,number,ask,cost:display(cost),startedAt:Date.now()},'buying',{offer});
+      let gift = save({giftId,collectionId,traits,name:signal.name,number,ask,cost:display(cost),startedAt:Date.now()},'buying',{offer});
       let purchased;
       const checkedAt = Date.now();
       try { purchased = await buy(api,gift,()=>allowed() && Date.now()-checkedAt <= 12000 &&
@@ -217,8 +224,8 @@ export function loadPortalsTrading(dir, api, record, {
         throw error;
       }
       if (!purchased) { save(gift,null); return; }
+      logTrade(gift,'bought',Date.now(),{offerId:offer.id});
       gift = save(gift,'owned');
-      record('trade',{status:'bought',giftId,paid:ask,cost:gift.cost,offerId:offer.id});
       try { await close(gift,cat,allowed); }
       catch(error) {
         if (error.fatal) throw error;

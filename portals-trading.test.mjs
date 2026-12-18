@@ -123,6 +123,22 @@ test('never retries an uncertain buy and retains its budget reservation',async t
   assert.ok(f.calls.includes('users/actions'));
 });
 
+test('records the actual time of a buy recovered from the account history',async t=>{
+  const options={buyTimeout:true};
+  const f=fixture(t,options);
+  await assert.rejects(f.reload().trade(signal,f.cat,rules,allowed),/тайм-аут/);
+  const [position]=f.stored();
+  const occurredAt=position.startedAt+10;
+  options.actions=[{type:'purchase',nft_id:giftId,created_at:new Date(occurredAt).toISOString(),
+    initiator_user_id:123,amount:'8'}];
+  await f.reload().resume(f.cat,allowed);
+  assert.equal(f.writes.filter(write=>write.path==='nfts').length,1);
+  const entry=f.events.find(event=>event.status==='bought');
+  assert.equal(entry.occurredAt,occurredAt);
+  assert.equal(entry.recovered,true);
+  assert.equal(f.events.at(-1).tradeId,entry.tradeId);
+});
+
 test('never resends an uncertain sale and closes it from the account history',async t=>{
   const options={saleStatus:500};
   const f=fixture(t,options);

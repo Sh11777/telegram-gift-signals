@@ -5,9 +5,10 @@ import {collectionLink,sleep} from './portals.mjs';
 
 const collectionButton = id => ({text:'Коллекция в Portals',url:collectionLink(id)});
 const statsButton = '📊 Статистика';
+const portfolioButton = '💼 Баланс и сделки';
 const startButton = '▶️ Запустить', stopButton = '⏹ Остановить', statusButton = 'ℹ️ Статус';
 const unsubscribeButton = '🔕 Отключить уведомления';
-const keyboard = {keyboard:[[{text:startButton},{text:stopButton}],[{text:statsButton},{text:statusButton}]],resize_keyboard:true,is_persistent:true};
+const keyboard = {keyboard:[[{text:startButton},{text:stopButton}],[{text:statsButton},{text:statusButton}],[{text:portfolioButton}]],resize_keyboard:true,is_persistent:true};
 const publicKeyboard = {keyboard:[[{text:unsubscribeButton}]],resize_keyboard:true,is_persistent:true};
 const publicCommands = [
   {command:'start',description:'Подписаться на общие сигналы'},
@@ -18,6 +19,7 @@ const commands = [
   {command:'start',description:'Запустить поиск подарков'},
   {command:'stop',description:'Остановить поиск; бот останется на связи'},
   {command:'stats',description:statsButton},
+  {command:'portfolio',description:'Балансы, позиции и сделки за сегодня'},
   {command:'status',description:'Состояние сканера'},
 ];
 export function signalButtons(lotUrl,{collectionId,buyerUrl,buyerLabel}) {
@@ -132,7 +134,7 @@ export async function personalBot(token, dir) {
     if(removed)saveSubscribers();
     return removed;
   };
-  return {send, sendOwner, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls) {
+  return {send, sendOwner, username:me.username, async listen(check, running, status, liveBid, importPost, details, statistics, controls, portfolio) {
     let offset = 0;
     let nextMenuAttempt = 0;
     while (running()) {
@@ -179,6 +181,13 @@ export async function personalBot(token, dir) {
             } else if(action==='stats') {
               await sendChat(m.chat.id,'Статистика доступна только владельцу бота.');
             }
+            continue;
+          }
+          const portfolioCommand = /^\/portfolio(?:@(\w+))?(?:\s+([1-9]\d{0,5}))?$/i.exec(text);
+          if (portfolio && (text===portfolioButton || (portfolioCommand &&
+              (!portfolioCommand[1] || portfolioCommand[1].toLowerCase()===me.username.toLowerCase())))) {
+            try { await sendOwner(await portfolio(Number(portfolioCommand?.[2] ?? 1))); }
+            catch { await sendOwner('Сейчас не удалось собрать балансы и сделки. Попробуй ещё раз.'); }
             continue;
           }
           if (m.forward_origin || /^https:\/\/t\.me\/[a-z\d_]+\/\d+\/?$/i.test(text)) {

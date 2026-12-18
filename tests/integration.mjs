@@ -9,7 +9,7 @@ const scratch=dirname(fileURLToPath(import.meta.url));
 const run=mkdtempSync(join(tmpdir(),'gift-signals-test-')),dir=join(run,'data');
 mkdirSync(dir);
 mkdirSync(join(run,'app'));
-for (const name of ['scanner.mjs','uptime.mjs','ygift.mjs','market.mjs','portals.mjs','portals-trading.mjs','getgems-route.mjs','telegram.mjs','demo.mjs','settings.json',
+for (const name of ['scanner.mjs','uptime.mjs','ygift.mjs','market.mjs','portals.mjs','portals-trading.mjs','getgems-route.mjs','portfolio.mjs','route-simulation.mjs','telegram.mjs','demo.mjs','settings.json',
   'cross-market.mjs','public-market.mjs','external-sources.mjs','chat-feed.mjs','group-reader.mjs','telegram-market.mjs','swift.mjs','stats.mjs','gift-history.mjs','getgems-onchain.mjs','scan-control.mjs']) {
   copyFileSync(join(dirname(scratch),name),join(run,'app',name));
 }
@@ -57,7 +57,7 @@ try {
   assert.ok(messages().every(m=>[9876,1111].includes(m.chat_id)));
   assert.ok(messages().some(m=>m.chat_id===1111 && m.text.includes('Прибыль после комиссии')));
   const menuCalls=readFileSync(join(dir,'menu.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(menuCalls.find(call=>call.scope?.chat_id===9876).commands.map(c=>c.command),['start','stop','stats','status']);
+  assert.deepEqual(menuCalls.find(call=>call.scope?.chat_id===9876).commands.map(c=>c.command),['start','stop','stats','portfolio','status']);
   assert.deepEqual(menuCalls.find(call=>!call.scope).commands.map(c=>c.command),['start','stop','status']);
   assert.ok(menuCalls.some(call=>call.chat_id===9876 && call.menu_button?.type==='commands'));
   const summaries=messages().filter(m=>m.text.startsWith('📊 Статистика'));
@@ -71,6 +71,7 @@ try {
     assert.equal(summary.reply_markup.keyboard[0][0].text,'▶️ Запустить');
     assert.equal(summary.reply_markup.keyboard[0][1].text,'⏹ Остановить');
     assert.equal(summary.reply_markup.keyboard[1][0].text,'📊 Статистика');
+    assert.equal(summary.reply_markup.keyboard[2][0].text,'💼 Баланс и сделки');
   }
   const lead=messages().find(m=>m.text.startsWith('Test Gift #21'));
   assert.equal(lead.text.split('\n').length,5);

@@ -16,6 +16,8 @@ import {scanControl,watchRestart} from './scan-control.mjs';
 import {activeTime} from './uptime.mjs';
 import {loadPortalsTrading,readPortalsTradingConfig} from './portals-trading.mjs';
 import {getgemsRouteMonitor} from './getgems-route.mjs';
+import {portfolioPage,portfolioView} from './portfolio.mjs';
+import {runRouteSimulation} from './route-simulation.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -90,8 +92,15 @@ function compare(old, fresh) {
 async function main() {
   const [mode = 'demo', code] = process.argv.slice(2);
   if (mode === 'report') return report();
+  if (mode === 'route-demo') return runRouteSimulation();
+  if (mode === 'portfolio') {
+    const api = process.env.GIFT_PORTALS_KEY ? portals(process.env.GIFT_PORTALS_KEY) : null;
+    const view = await portfolioView(dir,history(),{api});
+    console.log(view.summary+'\n\n'+(view.rows.join('\n')||'Покупок и продаж за сегодня пока нет.'));
+    return;
+  }
   if (mode === 'telegram') return pair(process.env.GIFT_TELEGRAM_TOKEN,dir);
-  if (!['demo','once','watch','check'].includes(mode)) throw Error('Команды: demo, once, watch, check КОД, report.');
+  if (!['demo','once','watch','check'].includes(mode)) throw Error('Команды: demo, once, watch, check КОД, report, portfolio, route-demo.');
   const demo = mode === 'demo';
   // The example stays reproducible after the operator customises the real filters.
   const readConfig=()=>readFileSync(join(root,'settings.json'),'utf8').replace(/^\uFEFF/,'');
@@ -215,7 +224,10 @@ async function main() {
     return 'Расчёт на момент сигнала\n'+e.text;
   }
   if (bot) void bot.listen(manual,() => running,status,liveBid,importPost,details,
-    () => spreadStats(history(),cat?.rates,Date.now(),uptime.duration),controls);
+    () => spreadStats(history(),cat?.rates,Date.now(),uptime.duration),controls,
+    async page=>portfolioPage(await portfolioView(dir,history(),{
+      api,rates:cat && Date.now()-cat.rates.asOf<60000 ? cat.rates : undefined,
+    }),page));
   const seenAsk=ask=>notices.has(eventGiftKey({type:'lead',collection:ask.collection,number:ask.number,askUrl:ask.url}));
   async function reportLeads(c,result,visit,allowed) {
     if(!allowed())return;

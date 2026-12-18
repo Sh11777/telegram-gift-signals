@@ -9,6 +9,7 @@ globalThis.fetch=async (url, opts={})=>{
   const u=new URL(url);
   if(u.hostname==='ygift.app')return Response.json({id:JSON.parse(opts.body).id,result:{structuredContent:{collection:'Test Gift',listings:[]}}});
   if(u.hostname==='portal-market.com' && opts.method==='GET'){
+    if(u.pathname==='/partners/users/wallets/') return Response.json({balance:'25',frozen_funds:'3'});
     const res=await demoApi(u.pathname.replace('/partners/',''),Object.fromEntries(u.searchParams));
     if(res.collections) res.collections[0].name='Test Gift';
     return Response.json(res);

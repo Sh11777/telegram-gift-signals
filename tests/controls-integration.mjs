@@ -47,6 +47,16 @@ try {
   assert.equal(JSON.parse(readFileSync(join(dir,'scan-control.json'))).enabled,false);
   assert.ok(messages().every(m=>[9876,1111].includes(m.chat_id)));
   assert.ok(messages().some(m=>m.chat_id===1111 && m.text.includes('Прибыль после комиссии')));
+  const at=Date.now();
+  appendFileSync(join(dir,'events.jsonl'),JSON.stringify({type:'trade',status:'bought',at,
+    giftName:'Личный подарок',number:17,paid:'8',venue:'Portals'})+'\n');
+  send('/portfolio',1111);send('💼 Баланс и сделки',9876,7777,'group');send('/portfolio@demo_fake_bot');
+  await until(()=>messages().some(m=>m.text.startsWith('💼 Баланс и сделки')),'owner portfolio');
+  const portfolios=messages().filter(m=>m.text.startsWith('💼 Баланс и сделки'));
+  assert.deepEqual(portfolios.map(m=>m.chat_id),[9876]);
+  assert.match(portfolios[0].text,/доступно 25 GRAM · в резерве 3 GRAM/);
+  assert.match(portfolios[0].text,/Покупка Личный подарок #17/);
+  assert.ok(messages().every(m=>m.chat_id===9876 || !m.text.includes('Личный подарок')));
   const worker=JSON.parse(readFileSync(join(dir,'restart-worker.json'))).worker;
   writeFileSync(join(dir,'listener-status.json'),JSON.stringify({workerRunning:true,instanceId:'test',at:new Date().toISOString()}));
   const restart=id=>writeFileSync(join(dir,'restart-request.json'),JSON.stringify({worker:id,listener:'test',at:Date.now()}));
@@ -62,7 +72,7 @@ try {
   await wait(800);
   assert.equal(rows('market-requests.jsonl').length,requestCount,'pause survives process restart');
   assert.ok(messages().at(-1).text.startsWith('Поиск остановлен. Обработчик'));
-  console.log('OK: idle listener, owner-only controls, start/stop buttons, stop during request, resume, duplicate start, paused stats, persisted pause.');
+  console.log('OK: idle listener, owner-only controls and portfolio, start/stop buttons, stop during request, resume, duplicate start, paused stats, persisted pause.');
 } catch(e){console.error(watch.log());throw e;}
 finally {watch.child.kill();await watch.done;}
 

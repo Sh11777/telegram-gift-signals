@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('menu','demo','setup','once','watch','check','report','telegram','swift','groups')][string]$Mode = 'menu',
+    [ValidateSet('menu','demo','setup','once','watch','check','report','telegram','swift','groups','portfolio','route-demo')][string]$Mode = 'menu',
     [string]$Code
 )
 $ErrorActionPreference = 'Stop'
@@ -52,10 +52,10 @@ function Get-NodeRuntime {
 try {
     if ($Mode -eq 'menu') {
         Write-Host "1. Демо без ключей`n2. Сохранить ключ Portals`n3. Проверить живой рынок один раз`n4. Запустить наблюдение`n5. Подключить личный Telegram`n6. Отчёт"
-        Write-Host "7. Подключить Swift (ключ партнёра)`n8. Подключить три торговых чата"
-        $modes = @{'1'='demo';'2'='setup';'3'='once';'4'='watch';'5'='telegram';'6'='report';'7'='swift';'8'='groups'}
+        Write-Host "7. Подключить Swift (ключ партнёра)`n8. Подключить три торговых чата`n9. Баланс и сделки`n10. Симуляция Getgems → Portals"
+        $modes = @{'1'='demo';'2'='setup';'3'='once';'4'='watch';'5'='telegram';'6'='report';'7'='swift';'8'='groups';'9'='portfolio';'10'='route-demo'}
         $choice = Read-Host 'Введи номер'
-        if (!$modes.ContainsKey($choice)) { throw 'Выбери номер от 1 до 8.' }
+        if (!$modes.ContainsKey($choice)) { throw 'Выбери номер от 1 до 10.' }
         $Mode = $modes[$choice]
     }
     if ($Mode -eq 'setup') {
@@ -93,7 +93,7 @@ try {
     if ($Mode -in @('once','watch') -and !$env:GIFT_SWIFT_KEY) {
         $env:GIFT_SWIFT_KEY = Reveal-ForProcess (Read-LocalSecret 'swift.dpapi')
     }
-    if ($Mode -in @('once','watch','check') -and !$env:GIFT_PORTALS_KEY) {
+    if ($Mode -in @('once','watch','check','portfolio') -and !$env:GIFT_PORTALS_KEY) {
         $env:GIFT_PORTALS_KEY = Reveal-ForProcess (Read-LocalSecret 'portals.dpapi')
     }
     if ($Mode -eq 'telegram') {
