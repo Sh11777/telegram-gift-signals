@@ -6,30 +6,35 @@ export function portals(key, request = fetch, gap = 1100, wait=sleep, clock=Date
   const headers = {Authorization: 'partners ' + key};
   let tail = Promise.resolve();
   let next = 0,penalty=0;
-  async function get(path, params = {}) {
+  async function send(path, params = {}, body, allowed = () => true) {
+    const reading = body === undefined;
     const url = new URL('https://portal-market.com/partners/' + path);
     for (const [k,v] of Object.entries(params)) {
       for (const item of [].concat(v)) url.searchParams.append(k,item);
     }
-    for (let attempt = 0; attempt < 3; attempt++) {
+    const attempts = reading ? 3 : 1;
+    for (let attempt = 0; attempt < attempts; attempt++) {
       const delay=next-clock();
-      if(delay>30000)throw Error('Portals · пауза до сброса лимита запросов.');
+      if(delay>30000)throw Object.assign(Error('Portals · пауза до сброса лимита запросов.'),{unsent:true});
       await wait(Math.max(0,delay));
+      if (!allowed()) throw Object.assign(Error('Portals · проверка остановлена или устарела.'),{unsent:true,paused:true});
       next = clock() + gap + penalty;
       let res;
-      try { res = await request(url, {method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(12000)}); }
-      catch { if (attempt < 2) { next += 1000 * (attempt+1); continue; } throw Error('Portals: сеть или тайм-аут.'); }
+      const options = reading ? {method:'GET',headers} :
+        {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(body)};
+      try { res = await request(url,{...options,redirect:'error',signal:AbortSignal.timeout(12000)}); }
+      catch { if (attempt + 1 < attempts) { next += 1000 * (attempt+1); continue; } throw Error('Portals: сеть или тайм-аут.'); }
       const reset=Number(res.headers.get('X-RateLimit-Reset'));
       if(res.headers.get('X-RateLimit-Remaining')==='0' && Number.isFinite(reset) && reset>0)
         next=Math.max(next,clock()+Math.ceil(reset*1000)+80);
       if (res.ok) {
         penalty=Math.max(0,penalty-50);
-        return res.json();
+        return res.status === 204 ? null : res.json();
       }
       if (res.status === 401 || res.status === 403) {
         const code = (await res.json().catch(() => ({}))).code;
         throw Object.assign(Error('Portals: доступ отклонён (' + res.status + (typeof code === 'string' ? ' ' + code : '') +
-          '). Проверь ключ и выбор бесплатного тарифа в Partner API.'), {fatal:true});
+          '). Проверь ключ, тариф и доступ в Partner API.'), {fatal:true,status:res.status});
       }
       if (res.status === 429 || res.status >= 500) {
         const hint=res.headers.get('Retry-After');
@@ -37,16 +42,19 @@ export function portals(key, request = fetch, gap = 1100, wait=sleep, clock=Date
         if(res.status===429)penalty=Math.min(3000,penalty+400);
         next=Math.max(next,clock()+Math.ceil(1000*Math.max(2**(attempt+1),
           Number.isFinite(seconds)?seconds:0,Number.isFinite(reset)?reset:0))+100);
-        if (attempt < 2) continue;
+        if (attempt + 1 < attempts) continue;
       }
-      throw Error('Portals HTTP ' + res.status + ' при чтении ' + path);
+      throw Object.assign(Error('Portals HTTP ' + res.status + ' · ' + path),{status:res.status});
     }
   }
-  return (path, params) => {
-    const job = tail.then(() => get(path, params));
+  const enqueue = (path, params, body, allowed) => {
+    const job = tail.then(() => send(path, params, body, allowed));
     tail = job.catch(() => {});
     return job;
   };
+  const get = (path, params) => enqueue(path,params);
+  get.post = (path, body, allowed) => enqueue(path,{},body,allowed);
+  return get;
 }
 // A full mixed page can contain nothing but rare traits. Remember only the
 // pagination strategy, never a price or a live order, between checks.

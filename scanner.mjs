@@ -14,6 +14,7 @@ import {spreadStats} from './stats.mjs';
 import {eventGiftKey, giftNotifications} from './gift-history.mjs';
 import {scanControl,watchRestart} from './scan-control.mjs';
 import {activeTime} from './uptime.mjs';
+import {loadPortalsTrading} from './portals-trading.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dir = process.env.GIFT_DATA_DIR || join(root,'data');
@@ -88,6 +89,7 @@ async function main() {
     console.log('Минимум в ₽ · Portals '+display(cfg.minRub)+' · внешние связки '+display(crossSettings(cfg).minRub));
   }
   const api = demo ? demoApi : portals(process.env.GIFT_PORTALS_KEY);
+  const trader = mode === 'watch' ? loadPortalsTrading(dir,api,record) : null;
   const recent = new Map(), pending = new Map(), outbox = new Map(), leadTimes = new Map();
   const notices = giftNotifications(record);
   const external = externalSources();
@@ -153,7 +155,8 @@ async function main() {
       'Минимальная прибыль '+raw.minProfitGram+' GRAM и доходность '+raw.minReturnPercent+'%.';
     return (scanning.enabled?'Сканер Portals запущен.':'Поиск остановлен. Обработчик Telegram на связи.')+'\n'+latest+
       (lastScanError?'\nПоследняя ошибка: '+lastScanError:'')+'\n'+cap+' Внутри Portals · '+threshold+
-      (cfg.minLead>cfg.minRub?'\nОстаток до переноса и других сборов — от '+display(cfg.minLead)+' ₽.':'')+'\n'+external.status();
+      (cfg.minLead>cfg.minRub?'\nОстаток до переноса и других сборов — от '+display(cfg.minLead)+' ₽.':'')+
+      (trader?'\nQuick Sale · открытых сделок '+trader.openCount+'.':'')+'\n'+external.status();
   };
   async function liveBid(payload) {
     const ids=decodeBid(payload);
@@ -255,7 +258,8 @@ async function main() {
     for (const [id,e] of recent) if (Date.now()-e.at > 86400000) recent.delete(id);
   }
   console.log(demo ? 'ДЕМО · учебные цены, без сети и записи в журнал.' :
-    'Portals · только чтение · ' + (bot ? 'терминал и Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
+    'Portals · ' + (trader ? 'торговля через Quick Sale' : 'только чтение') + ' · ' +
+      (bot ? 'терминал и Telegram' : 'терминал') + '. Для остановки нажми Ctrl+C.');
   if(bot)console.log('Минимум в ₽ · Portals '+display(cfg.minRub)+' · внешние связки '+display(crossSettings(cfg).minRub));
   let round = 0;
   const visits = new Map();
@@ -272,6 +276,8 @@ async function main() {
       try {
         refreshSettings();
         await refreshCatalog(allowed);
+        if(!allowed())continue;
+        await trader?.resume(cat,allowed);
         if(!allowed())continue;
         if (!demo) await external.refresh(new Set(cat.data.collections.map(c=>collectionKey(c.name))));
         if(!allowed())continue;
@@ -305,7 +311,7 @@ async function main() {
           visit.round = round;
           visits.set(c.id,visit);
           try {
-            result = await inspect(guardedApi(allowed),c,cfg,feeFor(c,cat.fee),visit.scans,skip,cat.rates,
+            result = await inspect(guardedApi(allowed),c,cfg,feeFor(c,cat.fee),visit.scans,trader ? ()=>false : skip,cat.rates,
               signal=>notices.has(eventGiftKey({type:'signal',collection:c.name,signal})));
             if(!allowed())break;
             lastScan = {name:c.name,at:Date.now()};
@@ -321,7 +327,16 @@ async function main() {
           console.log(new Date().toLocaleTimeString('ru-RU') + ' · ' + c.name + ': заявок ' + result.offers +
             ', поисков по условиям ' + result.scopes + ', новых сигналов ' + Number(!!result.signal));
           const s = result.signal;
-          if (s) {
+          let bought=false;
+          if (s && trader && allowed()) {
+            try { bought=await trader.trade(s,cat,cfg,allowed); }
+            catch(error) {
+              if (error.fatal) throw error;
+              console.error('Quick Sale · '+error.message);
+            }
+          }
+          if (!allowed()) break;
+          if (s && !bought && !skip(s)) {
             console.log(signalText(s,cat.rates));
             if (!demo) {
               const code = signalId(s);
